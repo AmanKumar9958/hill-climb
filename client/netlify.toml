@@ -1,0 +1,6 @@
+"$schema" = "https://open-api.netlify.com/netlify.schema.json"
+
+# Paths are relative to the base directory (client/).
+[build]
+  command = "npm run build"
+  publish = "dist"
