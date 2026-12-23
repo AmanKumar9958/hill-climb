@@ -1,0 +1,413 @@
+import { getTerrainHeight } from "./terrain";
+
+const SCALE = 48;
+
+export function renderGame(ctx, width, height, state, camera, controls = {}) {
+  const targetX = state.chassis.x + 3.5;
+  const targetY = state.chassis.y + 0.8;
+  camera.x += (targetX - camera.x) * 0.12;
+  camera.y += (targetY - camera.y) * 0.1;
+
+  const toScreenX = (wx) => (wx - camera.x) * SCALE + width * 0.35;
+  const toScreenY = (wy) => height * 0.62 - (wy - camera.y) * SCALE;
+  const nowSec = performance.now() / 1000;
+
+  // 1. Sky
+  const sky = ctx.createLinearGradient(0, 0, 0, height);
+  sky.addColorStop(0, "#38bdf8");
+  sky.addColorStop(1, "#bae6fd");
+  ctx.fillStyle = sky;
+  ctx.fillRect(0, 0, width, height);
+
+  // 2. Parallax Clouds
+  ctx.fillStyle = "rgba(255, 255, 255, 0.78)";
+  for (let i = -1; i < 8; i++) {
+    const cx =
+      (((i * 260 - camera.x * 10) % (width + 320)) + (width + 320)) %
+        (width + 320) -
+      160;
+    const cy = 75 + (i % 3) * 42;
+    ctx.beginPath();
+    ctx.arc(cx, cy, 26, 0, Math.PI * 2);
+    ctx.arc(cx + 26, cy - 8, 32, 0, Math.PI * 2);
+    ctx.arc(cx + 56, cy, 24, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // 3. Distant Hills
+  ctx.fillStyle = "#7dd3a7";
+  ctx.beginPath();
+  ctx.moveTo(0, height);
+  for (let sx = 0; sx <= width + 40; sx += 40) {
+    const worldApprox = sx * 0.012 + camera.x * 0.18;
+    const hy =
+      height * 0.68 - Math.sin(worldApprox) * 55 - Math.cos(worldApprox * 0.5) * 30;
+    ctx.lineTo(sx, hy);
+  }
+  ctx.lineTo(width, height);
+  ctx.closePath();
+  ctx.fill();
+
+  // 4. Main Drivable Terrain
+  for (const chunk of state.chunks) {
+    const pts = chunk.points;
+    if (pts.length < 2) continue;
+
+    ctx.beginPath();
+    ctx.moveTo(toScreenX(pts[0].x), toScreenY(pts[0].y));
+    for (let i = 1; i < pts.length; i++) {
+      ctx.lineTo(toScreenX(pts[i].x), toScreenY(pts[i].y));
+    }
+    ctx.lineTo(toScreenX(pts[pts.length - 1].x), height + 100);
+    ctx.lineTo(toScreenX(pts[0].x), height + 100);
+    ctx.closePath();
+    ctx.fillStyle = "#7c4a2d";
+    ctx.fill();
+
+    ctx.beginPath();
+    ctx.moveTo(toScreenX(pts[0].x), toScreenY(pts[0].y));
+    for (let i = 1; i < pts.length; i++) {
+      ctx.lineTo(toScreenX(pts[i].x), toScreenY(pts[i].y));
+    }
+    ctx.strokeStyle = "#22c55e";
+    ctx.lineWidth = 10;
+    ctx.lineCap = "round";
+    ctx.lineJoin = "round";
+    ctx.stroke();
+  }
+
+  // 5. Distance Signs (every 50m) & Checkpoints (every 200m)
+  const firstSign = Math.max(50, Math.floor((camera.x - 15) / 50) * 50);
+  const lastSign = Math.ceil((camera.x + 25) / 50) * 50;
+  for (let m = firstSign; m <= lastSign; m += 50) {
+    const sx = toScreenX(m);
+    const sy = toScreenY(getTerrainHeight(m));
+    const isCheckpoint = m % 200 === 0;
+
+    if (isCheckpoint) {
+      const passed = state.bestRunDistance >= m;
+      // Tall checkpoint pole
+      ctx.strokeStyle = "#f8fafc";
+      ctx.lineWidth = 5;
+      ctx.beginPath();
+      ctx.moveTo(sx, sy);
+      ctx.lineTo(sx, sy - 95);
+      ctx.stroke();
+
+      // Flag banner
+      ctx.fillStyle = passed ? "#22c55e" : "#2563eb";
+      ctx.fillRect(sx, sy - 95, 76, 30);
+      ctx.strokeStyle = "#ffffff";
+      ctx.lineWidth = 2;
+      ctx.strokeRect(sx, sy - 95, 76, 30);
+
+      ctx.fillStyle = "#ffffff";
+      ctx.font = "bold 12px system-ui";
+      ctx.textAlign = "center";
+      ctx.fillText(`CP ${m}m`, sx + 38, sy - 76);
+    } else {
+      ctx.strokeStyle = "#475569";
+      ctx.lineWidth = 4;
+      ctx.beginPath();
+      ctx.moveTo(sx, sy);
+      ctx.lineTo(sx, sy - 44);
+      ctx.stroke();
+
+      ctx.fillStyle = "#f8fafc";
+      ctx.strokeStyle = "#1e293b";
+      ctx.lineWidth = 2;
+      ctx.fillRect(sx - 24, sy - 66, 48, 22);
+      ctx.strokeRect(sx - 24, sy - 66, 48, 22);
+
+      ctx.fillStyle = "#0f172a";
+      ctx.font = "bold 12px system-ui";
+      ctx.textAlign = "center";
+      ctx.fillText(`${m}m`, sx, sy - 51);
+    }
+  }
+
+  // 6. Coins
+  for (const coin of state.coins) {
+    if (coin.collected) continue;
+    const sx = toScreenX(coin.x);
+    if (sx < -40 || sx > width + 40) continue;
+    const bob = Math.sin(nowSec * 4 + coin.x) * 4;
+    const sy = toScreenY(coin.y) + bob;
+
+    const r = coin.value >= 100 ? 17 : 14;
+    ctx.fillStyle = coin.value >= 100 ? "#f59e0b" : "#facc15";
+    ctx.strokeStyle = "#92400e";
+    ctx.lineWidth = 2.5;
+    ctx.beginPath();
+    ctx.arc(sx, sy, r, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.fillStyle = "#78350f";
+    ctx.font = "bold 11px system-ui";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText(String(coin.value), sx, sy + 0.5);
+  }
+  ctx.textBaseline = "alphabetic";
+
+  // 7. Red Fuel Cans
+  for (const can of state.fuelCans) {
+    if (can.collected) continue;
+    const sx = toScreenX(can.x);
+    if (sx < -60 || sx > width + 60) continue;
+    const bob = Math.sin(nowSec * 5 + can.x) * 4;
+    const sy = toScreenY(can.y) + bob;
+
+    // Subtle pulsing ring so players spot Fuel Cans early
+    ctx.fillStyle = "rgba(239, 68, 68, 0.22)";
+    ctx.beginPath();
+    ctx.arc(sx, sy, 28 + Math.sin(nowSec * 6) * 3, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Jerrycan handle & spout
+    ctx.fillStyle = "#991b1b";
+    ctx.fillRect(sx - 10, sy - 24, 14, 6);
+    ctx.fillStyle = "#facc15";
+    ctx.fillRect(sx + 6, sy - 25, 7, 7);
+
+    // Main red can body
+    ctx.fillStyle = "#dc2626";
+    ctx.strokeStyle = "#ffffff";
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.roundRect(sx - 16, sy - 18, 32, 36, 5);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.fillStyle = "#fef08a";
+    ctx.font = "bold 10px system-ui";
+    ctx.textAlign = "center";
+    ctx.fillText("FUEL", sx, sy + 4);
+  }
+
+// 8. Suspension Coil Springs & Shock Struts
+  const carSX = toScreenX(state.chassis.x);
+  const carSY = toScreenY(state.chassis.y);
+  const rearSX = toScreenX(state.rearWheel.x);
+  const rearSY = toScreenY(state.rearWheel.y);
+  const frontSX = toScreenX(state.frontWheel.x);
+  const frontSY = toScreenY(state.frontWheel.y);
+  const rearMountSX = toScreenX(state.rearMount.x);
+  const rearMountSY = toScreenY(state.rearMount.y);
+  const frontMountSX = toScreenX(state.frontMount.x);
+  const frontMountSY = toScreenY(state.frontMount.y);
+
+  // Diagonal control arms from center frame to each wheel
+  ctx.strokeStyle = "#475569";
+  ctx.lineWidth = 5;
+  ctx.beginPath();
+  ctx.moveTo(carSX, carSY + 6);
+  ctx.lineTo(rearSX, rearSY);
+  ctx.moveTo(carSX, carSY + 6);
+  ctx.lineTo(frontSX, frontSY);
+  ctx.stroke();
+
+  // Animated vertical coil springs + shock absorbers
+  drawCoilSpring(ctx, rearMountSX, rearMountSY, rearSX, rearSY);
+  drawCoilSpring(ctx, frontMountSX, frontMountSY, frontSX, frontSY);
+
+  // 9. Jeep Body & Driver
+  ctx.save();
+  ctx.translate(carSX, carSY);
+  ctx.rotate(-state.chassis.angle);
+
+  // Driver torso & helmet
+  ctx.fillStyle = "#1d4ed8";
+  ctx.fillRect(-0.55 * SCALE, -0.95 * SCALE, 0.48 * SCALE, 0.55 * SCALE);
+  ctx.fillStyle = "#fde68a";
+  ctx.beginPath();
+  ctx.arc(-0.3 * SCALE, -1.18 * SCALE, 0.27 * SCALE, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = "#ef4444";
+  ctx.beginPath();
+  ctx.arc(-0.3 * SCALE, -1.22 * SCALE, 0.28 * SCALE, Math.PI, Math.PI * 2);
+  ctx.fill();
+
+  // Red impact halo if Driver Down happened
+  if (state.isOut && state.outTitle === "DRIVER DOWN") {
+    ctx.strokeStyle = "#ef4444";
+    ctx.lineWidth = 4;
+    ctx.beginPath();
+    ctx.arc(-0.3 * SCALE, -1.18 * SCALE, 0.44 * SCALE, 0, Math.PI * 2);
+    ctx.stroke();
+  }
+
+  // Roll cage bar
+  ctx.strokeStyle = "#1e293b";
+  ctx.lineWidth = 5;
+  ctx.beginPath();
+  ctx.moveTo(-1.1 * SCALE, -0.35 * SCALE);
+  ctx.lineTo(-0.85 * SCALE, -1.0 * SCALE);
+  ctx.lineTo(0.45 * SCALE, -1.0 * SCALE);
+  ctx.lineTo(0.8 * SCALE, -0.35 * SCALE);
+  ctx.stroke();
+
+  // Red jeep body
+  ctx.fillStyle = "#dc2626";
+  ctx.strokeStyle = "#7f1d1d";
+  ctx.lineWidth = 3;
+  ctx.beginPath();
+  ctx.roundRect(-1.85 * SCALE, -0.42 * SCALE, 3.7 * SCALE, 0.84 * SCALE, 10);
+  ctx.fill();
+  ctx.stroke();
+
+  // Stripe + headlight
+  ctx.fillStyle = "#facc15";
+  ctx.fillRect(-1.6 * SCALE, -0.05 * SCALE, 3.2 * SCALE, 0.14 * SCALE);
+  ctx.fillStyle = "#fef08a";
+  ctx.fillRect(1.65 * SCALE, -0.25 * SCALE, 0.2 * SCALE, 0.25 * SCALE);
+
+  ctx.restore();
+
+  // 10. Wheels
+  drawWheel(ctx, rearSX, rearSY, state.rearWheel.radius * SCALE, state.rearWheel.angle);
+  drawWheel(ctx, frontSX, frontSY, state.frontWheel.radius * SCALE, state.frontWheel.angle);
+
+  // 10b. Dirt Spray (when accelerating on grass) & Exhaust Smoke
+  if (!camera.particles) camera.particles = [];
+
+  if (!state.isOut && controls.gas && state.fuel > 0) {
+    // Dirt clods kicked up by the rear wheel
+    if (state.rearWheel.grounded && Math.random() < 0.75) {
+      camera.particles.push({
+        x: state.rearWheel.x - 0.3,
+        y: state.rearWheel.y - state.rearWheel.radius + 0.1,
+        vx: -2.5 - Math.random() * 3.5,
+        vy: 1.5 + Math.random() * 2.5,
+        r: 3 + Math.random() * 3,
+        color: Math.random() < 0.5 ? "#78350f" : "#22c55e",
+        life: 0.45,
+        maxLife: 0.45,
+        gravity: 9,
+      });
+    }
+    // Soft grey exhaust smoke puffs from tailpipe
+    if (state.exhaustPos && Math.random() < 0.4) {
+      camera.particles.push({
+        x: state.exhaustPos.x,
+        y: state.exhaustPos.y,
+        vx: -1.6 - Math.random() * 1.2,
+        vy: 0.7 + Math.random() * 0.9,
+        r: 5 + Math.random() * 4,
+        color: "rgba(226, 232, 240, 0.7)",
+        life: 0.55,
+        maxLife: 0.55,
+        gravity: -1.2, // Smoke drifts upward
+      });
+    }
+  }
+
+  for (const pt of camera.particles) {
+    pt.life -= 1 / 60;
+    pt.x += pt.vx * (1 / 60);
+    pt.y += pt.vy * (1 / 60);
+    pt.vy -= pt.gravity * (1 / 60);
+
+    const alpha = Math.max(0, pt.life / pt.maxLife);
+    ctx.save();
+    ctx.globalAlpha = alpha;
+    ctx.fillStyle = pt.color;
+    ctx.beginPath();
+    ctx.arc(toScreenX(pt.x), toScreenY(pt.y), pt.r, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  }
+  camera.particles = camera.particles.filter((pt) => pt.life > 0);
+
+  // 11. Floating Bonus Popups (+25, BACKFLIP +1000, FUEL FULL!, etc.)
+  for (const p of state.popups) {
+    const alpha = Math.max(0, Math.min(1, p.life / p.maxLife));
+    const px = toScreenX(p.x);
+    const py = toScreenY(p.y);
+
+    ctx.save();
+    ctx.globalAlpha = alpha;
+    ctx.font = "900 18px system-ui";
+    ctx.textAlign = "center";
+    ctx.strokeStyle = "rgba(15, 23, 42, 0.9)";
+    ctx.lineWidth = 4;
+    ctx.strokeText(p.text, px, py);
+    ctx.fillStyle = p.color;
+    ctx.fillText(p.text, px, py);
+    ctx.restore();
+  }
+}
+
+function drawWheel(ctx, sx, sy, radiusPx, angle) {
+  ctx.save();
+  ctx.translate(sx, sy);
+  ctx.rotate(-angle);
+
+  ctx.fillStyle = "#1e293b";
+  ctx.beginPath();
+  ctx.arc(0, 0, radiusPx, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.fillStyle = "#cbd5e1";
+  ctx.beginPath();
+  ctx.arc(0, 0, radiusPx * 0.56, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.strokeStyle = "#334155";
+  ctx.lineWidth = 3;
+  for (let i = 0; i < 4; i++) {
+    const a = (i * Math.PI) / 2;
+    ctx.beginPath();
+    ctx.moveTo(0, 0);
+    ctx.lineTo(Math.cos(a) * radiusPx * 0.56, Math.sin(a) * radiusPx * 0.56);
+    ctx.stroke();
+  }
+
+  ctx.fillStyle = "#dc2626";
+  ctx.beginPath();
+  ctx.arc(0, 0, radiusPx * 0.18, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.restore();
+}
+
+function drawCoilSpring(ctx, x1, y1, x2, y2) {
+  const dx = x2 - x1;
+  const dy = y2 - y1;
+  const len = Math.hypot(dx, dy);
+  if (len < 6) return;
+
+  // Inner dark shock absorber piston
+  ctx.strokeStyle = "#1e293b";
+  ctx.lineWidth = 5;
+  ctx.beginPath();
+  ctx.moveTo(x1, y1);
+  ctx.lineTo(x2, y2);
+  ctx.stroke();
+
+  // Outer yellow zigzag coil spring that squishes and stretches live
+  const ux = dx / len;
+  const uy = dy / len;
+  const px = -uy; // Perpendicular direction for zigzag width
+  const py = ux;
+
+  const coils = 6;
+  const coilWidth = 9;
+  const pad = Math.min(8, len * 0.15);
+  const usableLen = Math.max(4, len - pad * 2);
+
+  ctx.strokeStyle = "#facc15";
+  ctx.lineWidth = 3;
+  ctx.lineJoin = "round";
+  ctx.beginPath();
+  ctx.moveTo(x1 + ux * pad, y1 + uy * pad);
+
+  for (let i = 1; i <= coils * 2; i++) {
+    const t = i / (coils * 2);
+    const dist = pad + t * usableLen;
+    const side = i === coils * 2 ? 0 : i % 2 === 1 ? coilWidth : -coilWidth;
+    ctx.lineTo(x1 + ux * dist + px * side, y1 + uy * dist + py * side);
+  }
+  ctx.stroke();
+}

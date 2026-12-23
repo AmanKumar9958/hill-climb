@@ -91,6 +91,20 @@ io.on("connection", (socket) => {
         io.to(room.laptopId).emit("action", { type });
     });
 
+    // 4b. Laptop sends live dashboard data (speed, fuel, screen state) to phone
+    socket.on("hud-update", ({ roomCode, data }) => {
+        const room = rooms.get(roomCode);
+        if (!room || room.laptopId !== socket.id || !room.phoneId) return;
+        io.to(room.phoneId).emit("hud-update", data);
+    });
+
+    // 4c. Laptop sends instant events (coin, fuel, flip, crash) for phone feedback
+    socket.on("game-event", ({ roomCode, type }) => {
+        const room = rooms.get(roomCode);
+        if (!room || room.laptopId !== socket.id || !room.phoneId) return;
+        io.to(room.phoneId).emit("game-event", { type });
+    });
+
     // 5. Simple speed test
     socket.on("ping-check", (timeStamp, callback) => {
         callback(timeStamp);
@@ -111,6 +125,14 @@ io.on("connection", (socket) => {
             }
         }
     });
+});
+
+app.get("/", (req, res) => {
+  res.status(200).send("Hill Climb Backend is running!");
+});
+
+app.get("/health", (req, res) => {
+  res.status(200).json({ status: "ok", activeRooms: rooms.size });
 });
 
 const PORT = process.env.PORT || 3001;

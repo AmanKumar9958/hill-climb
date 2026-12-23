@@ -1,6 +1,7 @@
 import { io } from "socket.io-client";
 
-// Connects to the same address that loaded the webpage (works on Wi-Fi, tunnels, and live sites)
-export const socket = io({
-  transports: ["websocket", "polling"],
-});
+const BACKEND_URL = import.meta.env.VITE_BACKEND_URL;
+
+export const socket = BACKEND_URL
+  ? io(BACKEND_URL, { transports: ["websocket", "polling"] })
+  : io({ transports: ["websocket", "polling"] });
