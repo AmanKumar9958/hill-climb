@@ -8,10 +8,10 @@ export default function LaptopApp() {
   const [lanIp, setLanIp] = useState("");
   const [phoneConnected, setPhoneConnected] = useState(false);
   const [showQrOverlay, setShowQrOverlay] = useState(false);
-  const [restartCount, setRestartCount] = useState(0);
-  const [pauseToggleCount, setPauseToggleCount] = useState(0);
+  const [phoneAction, setPhoneAction] = useState(null);
 
   const controlsRef = useRef({ gas: false, brake: false });
+  const actionCounterRef = useRef(0);
 
   useEffect(() => {
     const requestRoom = () => {
@@ -38,9 +38,9 @@ export default function LaptopApp() {
       controlsRef.current = { gas: Boolean(data.gas), brake: Boolean(data.brake) };
     });
 
-    socket.on("action", ({ type }) => {
-      if (type === "restart") setRestartCount((c) => c + 1);
-      if (type === "pause") setPauseToggleCount((c) => c + 1);
+    socket.on("action", ({ type, payload }) => {
+      actionCounterRef.current += 1;
+      setPhoneAction({ id: actionCounterRef.current, type, payload });
     });
 
     return () => {
@@ -72,8 +72,7 @@ export default function LaptopApp() {
         <GameCanvas
           roomCode={roomCode}
           controlsRef={controlsRef}
-          restartCount={restartCount}
-          pauseToggleCount={pauseToggleCount}
+          phoneAction={phoneAction}
           onShowQr={() => setShowQrOverlay(true)}
         />
       )}

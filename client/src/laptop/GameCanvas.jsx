@@ -3,12 +3,20 @@ import { socket } from "../socket";
 import { createGameEngine } from "./engine/physics";
 import { renderGame } from "./engine/renderer";
 import { createSoundEngine } from "./engine/audio";
+import {
+  MAPS,
+  MAP_LIST,
+  UPGRADES,
+  MAX_UPGRADE_LEVEL,
+  getUpgradeCost,
+  loadProgress,
+  saveProgress,
+} from "./engine/config";
 
 export default function GameCanvas({
   roomCode,
   controlsRef,
-  restartCount,
-  pauseToggleCount,
+  phoneAction,
   onShowQr,
 }) {
   const canvasRef = useRef(null);
@@ -16,19 +24,27 @@ export default function GameCanvas({
   const soundRef = useRef(null);
   const cameraRef = useRef({ x: 3.5, y: 2.5, particles: [] });
   const keyControlsRef = useRef({ gas: false, brake: false });
-  const pausedRef = useRef(false);
 
+  const initialProgress = loadProgress();
+  const progressRef = useRef(initialProgress);
+  const [progress, setProgress] = useState(initialProgress);
+
+  const pausedRef = useRef(false);
+  const garageOpenRef = useRef(false);
   const [isPaused, setIsPaused] = useState(false);
+  const [garageOpen, setGarageOpen] = useState(false);
+
   const [soundOn, setSoundOn] = useState(true);
   const [audioUnlocked, setAudioUnlocked] = useState(false);
   const [activePedals, setActivePedals] = useState({ gas: false, brake: false });
+  const [garageNotice, setGarageNotice] = useState("");
+  const noticeTimerRef = useRef(null);
 
   const [hud, setHud] = useState({
     distance: 0,
     bestRunDistance: 0,
     allTimeBest: 0,
     runCoins: 0,
-    totalCoins: 0,
     fuel: 100,
     nextFuelDist: 110,
     nextCheckpoint: 200,
@@ -39,6 +55,18 @@ export default function GameCanvas({
     outTitle: "",
     outMessage: "",
   });
+
+  const flashNotice = (msg) => {
+    setGarageNotice(msg);
+    clearTimeout(noticeTimerRef.current);
+    noticeTimerRef.current = setTimeout(() => setGarageNotice(""), 1600);
+  };
+
+  const commitProgress = (next) => {
+    progressRef.current = next;
+    saveProgress(next);
+    setProgress(next);
+  };
 
   const unlockAudio = () => {
     if (soundRef.current) {
@@ -55,37 +83,111 @@ export default function GameCanvas({
   };
 
   const togglePause = () => {
-    if (engineRef.current?.getState().isOut) return;
+    if (garageOpenRef.current || engineRef.current?.getState().isOut) return;
     pausedRef.current = !pausedRef.current;
     setIsPaused(pausedRef.current);
   };
 
-  const handleRestart = () => {
+  const startFreshRun = () => {
     if (!engineRef.current) return;
     pausedRef.current = false;
+    garageOpenRef.current = false;
     setIsPaused(false);
-    engineRef.current.reset();
+    setGarageOpen(false);
+    engineRef.current.reset({
+      mapId: progressRef.current.selectedMap,
+      upgrades: progressRef.current.upgrades,
+    });
     cameraRef.current = { x: 3.5, y: 2.5, particles: [] };
   };
 
-  // Phone Restart button
-  useEffect(() => {
-    if (restartCount > 0) handleRestart();
-  }, [restartCount]);
+  const openGarage = () => {
+    pausedRef.current = false;
+    garageOpenRef.current = true;
+    setIsPaused(false);
+    setGarageOpen(true);
+  };
 
-  // Phone Pause / Resume button
-  useEffect(() => {
-    if (pauseToggleCount > 0) togglePause();
-  }, [pauseToggleCount]);
+  const handleBuyUpgrade = (key) => {
+    const curr = progressRef.current;
+    const currentLevel = curr.upgrades[key] || 1;
+    const cost = getUpgradeCost(key, currentLevel);
 
-  // Keyboard fallback + unlock audio on first click/key on laptop
+    if (cost === null) {
+      flashNotice("Already at MAX level!");
+      return;
+    }
+    if (curr.totalCoins < cost) {
+      flashNotice(`Need ${cost - curr.totalCoins} more coins`);
+      return;
+    }
+
+    const next = {
+      ...curr,
+      totalCoins: curr.totalCoins - cost,
+      upgrades: { ...curr.upgrades, [key]: currentLevel + 1 },
+    };
+    commitProgress(next);
+    soundRef.current?.playEvent("checkpoint");
+    if (roomCode) socket.emit("game-event", { roomCode, type: "fuel" });
+    flashNotice(`${key.toUpperCase()} upgraded to Lv.${currentLevel + 1}!`);
+  };
+
+  const handleSelectMap = (mapId) => {
+    const map = MAPS[mapId];
+    if (!map) return;
+
+    const curr = progressRef.current;
+    const isUnlocked = curr.unlockedMaps.includes(mapId);
+
+    if (isUnlocked) {
+      commitProgress({ ...curr, selectedMap: mapId });
+      soundRef.current?.playEvent("coin");
+      flashNotice(`Map selected: ${map.name}`);
+      return;
+    }
+
+    if (curr.totalCoins < map.cost) {
+      flashNotice(`Need ${map.cost - curr.totalCoins} more coins for ${map.name}`);
+      return;
+    }
+
+    const next = {
+      ...curr,
+      totalCoins: curr.totalCoins - map.cost,
+      unlockedMaps: [...curr.unlockedMaps, mapId],
+      selectedMap: mapId,
+    };
+    commitProgress(next);
+    soundRef.current?.playEvent("checkpoint");
+    if (roomCode) socket.emit("game-event", { roomCode, type: "checkpoint" });
+    flashNotice(`Unlocked ${map.name}!`);
+  };
+
+  // Handle every button tapped on the Phone Controller
+  useEffect(() => {
+    if (!phoneAction) return;
+    const { type, payload } = phoneAction;
+
+    if (type === "restart" || type === "close-garage") startFreshRun();
+    else if (type === "pause") togglePause();
+    else if (type === "open-garage") openGarage();
+    else if (type === "buy-upgrade" && payload?.key) handleBuyUpgrade(payload.key);
+    else if (type === "select-map" && payload?.mapId) handleSelectMap(payload.mapId);
+  }, [phoneAction]);
+
+  // Keyboard shortcuts on laptop
   useEffect(() => {
     const onKeyDown = (e) => {
       unlockAudio();
       if (e.key === "ArrowRight") keyControlsRef.current.gas = true;
       if (e.key === "ArrowLeft") keyControlsRef.current.brake = true;
-      if (e.key.toLowerCase() === "r") handleRestart();
+      if (e.key.toLowerCase() === "r") startFreshRun();
       if (e.key.toLowerCase() === "p" || e.key === "Escape") togglePause();
+      if (e.key.toLowerCase() === "g") {
+        if (garageOpenRef.current) startFreshRun();
+        else openGarage();
+      }
     };
     const onKeyUp = (e) => {
       if (e.key === "ArrowRight") keyControlsRef.current.gas = false;
@@ -101,6 +203,7 @@ export default function GameCanvas({
       window.removeEventListener("keydown", onKeyDown);
       window.removeEventListener("keyup", onKeyUp);
       window.removeEventListener("pointerdown", onFirstClick);
+      clearTimeout(noticeTimerRef.current);
     };
   }, []);
 
@@ -108,7 +211,22 @@ export default function GameCanvas({
   useEffect(() => {
     const canvas = canvasRef.current;
     const ctx = canvas.getContext("2d");
-    const engine = createGameEngine();
+
+    const engine = createGameEngine(
+      {
+        mapId: progressRef.current.selectedMap,
+        upgrades: progressRef.current.upgrades,
+      },
+      (earnedAmount) => {
+        const next = {
+          ...progressRef.current,
+          totalCoins: progressRef.current.totalCoins + earnedAmount,
+        };
+        progressRef.current = next;
+        saveProgress(next);
+        setProgress(next);
+      }
+    );
     const sound = createSoundEngine();
     engineRef.current = engine;
     soundRef.current = sound;
@@ -134,13 +252,13 @@ export default function GameCanvas({
         brake: controlsRef.current.brake || keyControlsRef.current.brake,
       };
 
-      if (!pausedRef.current) {
+      const isFrozen = pausedRef.current || garageOpenRef.current;
+      if (!isFrozen) {
         engine.step(dt, mergedControls);
       }
 
       const state = engine.getState();
 
-      // Play sounds on laptop AND send instant feedback events to phone
       const events = engine.consumeEvents();
       for (const evType of events) {
         sound.playEvent(evType);
@@ -149,32 +267,33 @@ export default function GameCanvas({
         }
       }
 
-      // Live engine hum
       sound.updateEngine(
         state.speedKmh,
         mergedControls.gas,
-        pausedRef.current || state.isOut || state.fuel <= 0
+        isFrozen || state.isOut || state.fuel <= 0
       );
 
       renderGame(ctx, canvas.width, canvas.height, state, cameraRef.current, mergedControls);
 
-      const currentScreen = state.isOut
-        ? "out"
-        : pausedRef.current
-          ? "paused"
-          : "driving";
+      const currentScreen = garageOpenRef.current
+        ? "garage"
+        : state.isOut
+          ? "out"
+          : pausedRef.current
+            ? "paused"
+            : "driving";
 
-      // Update laptop HUD + send live dashboard data to phone (~10x/sec, or instantly on screen change)
       if (now - lastHudUpdate > 95 || currentScreen !== lastSentScreen) {
         lastHudUpdate = now;
         lastSentScreen = currentScreen;
+
+        const currProg = progressRef.current;
 
         setHud({
           distance: state.distance,
           bestRunDistance: state.bestRunDistance,
           allTimeBest: state.allTimeBest,
           runCoins: state.runCoins,
-          totalCoins: state.totalCoins,
           fuel: state.fuel,
           nextFuelDist: state.nextFuelDist,
           nextCheckpoint: state.nextCheckpoint,
@@ -197,9 +316,12 @@ export default function GameCanvas({
               distance: state.distance,
               bestRunDistance: state.bestRunDistance,
               runCoins: state.runCoins,
-              totalCoins: state.totalCoins,
+              totalCoins: currProg.totalCoins,
               outTitle: state.outTitle,
               outMessage: state.outMessage,
+              upgrades: currProg.upgrades,
+              unlockedMaps: currProg.unlockedMaps,
+              selectedMap: currProg.selectedMap,
             },
           });
         }
@@ -219,12 +341,13 @@ export default function GameCanvas({
 
   const fuelColor =
     hud.fuel <= 25 ? "#ef4444" : hud.fuel <= 50 ? "#facc15" : "#22c55e";
+  const currentMapObj = MAPS[progress.selectedMap] || MAPS.countryside;
 
   return (
     <div style={styles.wrapper}>
       <canvas ref={canvasRef} style={styles.canvas} />
 
-      {/* Top Left: Fuel, Coins, Distance, Speed */}
+      {/* Top Left HUD */}
       <div style={styles.hudLeft}>
         <div style={styles.fuelBox}>
           <div style={styles.fuelHeader}>
@@ -245,12 +368,14 @@ export default function GameCanvas({
         <div style={styles.statBox}>
           <span style={styles.statLabel}>COINS</span>
           <span style={{ ...styles.statValue, color: "#facc15" }}>
-            {hud.totalCoins}
+            {progress.totalCoins}
           </span>
         </div>
 
         <div style={styles.statBox}>
-          <span style={styles.statLabel}>NEXT CP: {hud.nextCheckpoint}m</span>
+          <span style={styles.statLabel}>
+            {currentMapObj.name.toUpperCase()} • CP {hud.nextCheckpoint}m
+          </span>
           <span style={styles.statValue}>{hud.distance} m</span>
         </div>
 
@@ -261,7 +386,7 @@ export default function GameCanvas({
       </div>
 
       {/* Low Fuel Warning */}
-      {!hud.isOut && !isPaused && hud.fuel <= 25 && (
+      {!hud.isOut && !isPaused && !garageOpen && hud.fuel <= 25 && (
         <div style={styles.lowFuelBanner}>
           {hud.fuel === 0
             ? "OUT OF GAS! COAST TO FUEL CAN!"
@@ -269,8 +394,11 @@ export default function GameCanvas({
         </div>
       )}
 
-      {/* Top Right: Sound Toggle, Pause, Phone Status, QR */}
+      {/* Top Right Buttons */}
       <div style={styles.hudRight}>
+        <button onClick={openGarage} style={styles.garageBtn}>
+          Garage
+        </button>
         <button onClick={toggleSound} style={styles.qrBtn}>
           {!audioUnlocked ? "Enable Sound" : soundOn ? "Sound: ON" : "Sound: OFF"}
         </button>
@@ -283,7 +411,7 @@ export default function GameCanvas({
         </button>
       </div>
 
-      {/* Bottom Right: Live Mini Pedal Indicators */}
+      {/* Bottom Right Mini Pedal Indicators */}
       <div style={styles.pedalHud}>
         <div
           style={{
@@ -304,20 +432,23 @@ export default function GameCanvas({
       </div>
 
       {/* Pause Overlay */}
-      {isPaused && !hud.isOut && (
+      {isPaused && !hud.isOut && !garageOpen && (
         <div style={styles.outOverlay}>
           <div style={styles.outCard}>
             <h2 style={styles.outTitle}>PAUSED</h2>
-            <p style={styles.outSub}>Tap Resume or Restart on your phone</p>
+            <p style={styles.outSub}>Control from your phone or click below</p>
             <button onClick={togglePause} style={styles.playAgainBtn}>
               Resume Driving
+            </button>
+            <button onClick={openGarage} style={styles.secondaryBtn}>
+              Open Garage & Maps
             </button>
           </div>
         </div>
       )}
 
       {/* Game Over ("Out") Modal */}
-      {hud.isOut && (
+      {hud.isOut && !garageOpen && (
         <div style={styles.outOverlay}>
           <div style={styles.outCard}>
             <div style={styles.outBadge}>OUT!</div>
@@ -347,12 +478,142 @@ export default function GameCanvas({
               </div>
             </div>
 
-            <button onClick={handleRestart} style={styles.playAgainBtn}>
-              Play Again
-            </button>
+            <div style={{ display: "flex", gap: 10, width: "100%" }}>
+              <button onClick={startFreshRun} style={styles.playAgainBtn}>
+                Play Again
+              </button>
+              <button onClick={openGarage} style={styles.secondaryBtn}>
+                Garage
+              </button>
+            </div>
             <p style={styles.phoneHint}>
-              Tap <strong>PLAY AGAIN</strong> right on your phone!
+              Use your phone to tap <strong>PLAY AGAIN</strong> or <strong>GARAGE</strong>!
             </p>
+          </div>
+        </div>
+      )}
+
+      {/* GARAGE & MAPS OVERLAY */}
+      {garageOpen && (
+        <div style={styles.outOverlay}>
+          <div style={styles.garageModal}>
+            <div style={styles.garageHeader}>
+              <div>
+                <h2 style={{ fontSize: 28, fontWeight: 900 }}>GARAGE & MAPS</h2>
+                <p style={{ color: "#94a3b8", fontSize: 14 }}>
+                  Tap upgrades & maps on your phone or right here
+                </p>
+              </div>
+              <div style={styles.coinPill}>Coins: {progress.totalCoins}</div>
+            </div>
+
+            {garageNotice && <div style={styles.noticeBar}>{garageNotice}</div>}
+
+            {/* 4 Car Upgrades */}
+            <h3 style={styles.sectionHeading}>CAR UPGRADES</h3>
+            <div style={styles.upgradeGrid}>
+              {UPGRADES.map((u) => {
+                const lvl = progress.upgrades[u.key] || 1;
+                const cost = getUpgradeCost(u.key, lvl);
+                const canAfford = cost !== null && progress.totalCoins >= cost;
+
+                return (
+                  <div key={u.key} style={styles.upgradeCard}>
+                    <div style={styles.upgradeTop}>
+                      <strong>{u.name}</strong>
+                      <span style={styles.lvlTag}>
+                        Lv. {lvl}/{MAX_UPGRADE_LEVEL}
+                      </span>
+                    </div>
+                    <p style={styles.upgradeDesc}>{u.desc}</p>
+
+                    {/* Level Bars */}
+                    <div style={styles.barsRow}>
+                      {[1, 2, 3, 4, 5].map((n) => (
+                        <div
+                          key={n}
+                          style={{
+                            ...styles.lvlBar,
+                            background: n <= lvl ? "#22c55e" : "#334155",
+                          }}
+                        />
+                      ))}
+                    </div>
+
+                    <button
+                      onClick={() => handleBuyUpgrade(u.key)}
+                      disabled={cost === null}
+                      style={{
+                        ...styles.buyBtn,
+                        background:
+                          cost === null
+                            ? "#334155"
+                            : canAfford
+                              ? "#facc15"
+                              : "#475569",
+                        color: cost === null || !canAfford ? "#cbd5e1" : "#0f172a",
+                      }}
+                    >
+                      {cost === null ? "MAXED" : `Upgrade (${cost} coins)`}
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
+
+            {/* 3 Maps */}
+            <h3 style={styles.sectionHeading}>SELECT MAP</h3>
+            <div style={styles.mapGrid}>
+              {MAP_LIST.map((m) => {
+                const unlocked = progress.unlockedMaps.includes(m.id);
+                const selected = progress.selectedMap === m.id;
+                const canBuy = !unlocked && progress.totalCoins >= m.cost;
+
+                return (
+                  <div
+                    key={m.id}
+                    onClick={() => handleSelectMap(m.id)}
+                    style={{
+                      ...styles.mapCard,
+                      borderColor: selected ? "#22c55e" : "#334155",
+                      background: selected ? "#14532d" : "#0f172a",
+                    }}
+                  >
+                    <div
+                      style={{
+                        ...styles.mapPreview,
+                        background: `linear-gradient(180deg, ${m.skyTop}, ${m.surfaceColor})`,
+                      }}
+                    />
+                    <strong style={{ fontSize: 16 }}>{m.name}</strong>
+                    <p style={{ fontSize: 12, color: "#cbd5e1" }}>{m.description}</p>
+                    <div
+                      style={{
+                        ...styles.mapBadge,
+                        background: selected
+                          ? "#22c55e"
+                          : unlocked
+                            ? "#38bdf8"
+                            : canBuy
+                              ? "#facc15"
+                              : "#334155",
+                        color: !unlocked && !canBuy ? "#94a3b8" : "#0f172a",
+                      }}
+                    >
+                      {selected
+                        ? "SELECTED"
+                        : unlocked
+                          ? "SELECT"
+                          : `UNLOCK (${m.cost})`}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+
+            <button onClick={startFreshRun} style={styles.driveNowBtn}>
+              DRIVE NOW ({currentMapObj.name})
+            </button>
           </div>
         </div>
       )}
@@ -426,7 +687,6 @@ const styles = {
     fontWeight: 900,
     fontSize: 15,
     letterSpacing: 1,
-    boxShadow: "0 6px 20px rgba(0,0,0,0.35)",
   },
   hudRight: {
     position: "absolute",
@@ -435,6 +695,16 @@ const styles = {
     display: "flex",
     alignItems: "center",
     gap: 8,
+  },
+  garageBtn: {
+    background: "#facc15",
+    color: "#0f172a",
+    border: "none",
+    padding: "8px 14px",
+    borderRadius: 10,
+    fontSize: 13,
+    fontWeight: 900,
+    cursor: "pointer",
   },
   connectedPill: {
     background: "rgba(20, 83, 45, 0.9)",
@@ -472,8 +742,8 @@ const styles = {
   outOverlay: {
     position: "fixed",
     inset: 0,
-    background: "rgba(15, 23, 42, 0.72)",
-    backdropFilter: "blur(4px)",
+    background: "rgba(15, 23, 42, 0.8)",
+    backdropFilter: "blur(5px)",
     display: "flex",
     alignItems: "center",
     justifyContent: "center",
@@ -521,15 +791,144 @@ const styles = {
   },
   outNum: { fontSize: 22, fontWeight: 800, color: "#f8fafc" },
   playAgainBtn: {
+    flex: 1,
     width: "100%",
-    padding: "14px 20px",
+    padding: "14px 18px",
     borderRadius: 12,
     border: "none",
     background: "#22c55e",
     color: "#052e16",
-    fontSize: 18,
+    fontSize: 17,
+    fontWeight: 900,
+    cursor: "pointer",
+  },
+  secondaryBtn: {
+    flex: 1,
+    width: "100%",
+    padding: "14px 18px",
+    borderRadius: 12,
+    border: "none",
+    background: "#facc15",
+    color: "#0f172a",
+    fontSize: 17,
     fontWeight: 900,
     cursor: "pointer",
   },
   phoneHint: { fontSize: 13, color: "#94a3b8", marginTop: 4 },
+  garageModal: {
+    background: "#1e293b",
+    border: "2px solid #475569",
+    borderRadius: 22,
+    padding: 24,
+    width: "100%",
+    maxWidth: 780,
+    maxHeight: "92vh",
+    overflowY: "auto",
+    display: "flex",
+    flexDirection: "column",
+    gap: 14,
+  },
+  garageHeader: {
+    display: "flex",
+    justifyContent: "space-between",
+    alignItems: "center",
+    gap: 12,
+  },
+  coinPill: {
+    background: "#0f172a",
+    border: "2px solid #facc15",
+    color: "#facc15",
+    padding: "8px 18px",
+    borderRadius: 999,
+    fontSize: 18,
+    fontWeight: 900,
+  },
+  noticeBar: {
+    background: "#0f172a",
+    border: "1px solid #38bdf8",
+    color: "#38bdf8",
+    padding: "8px 14px",
+    borderRadius: 10,
+    fontSize: 14,
+    fontWeight: 700,
+    textAlign: "center",
+  },
+  sectionHeading: {
+    fontSize: 12,
+    fontWeight: 800,
+    color: "#94a3b8",
+    letterSpacing: 1.4,
+    marginTop: 4,
+  },
+  upgradeGrid: {
+    display: "grid",
+    gridTemplateColumns: "repeat(2, 1fr)",
+    gap: 12,
+  },
+  upgradeCard: {
+    background: "#0f172a",
+    border: "1px solid #334155",
+    borderRadius: 14,
+    padding: 14,
+    display: "flex",
+    flexDirection: "column",
+    gap: 8,
+  },
+  upgradeTop: {
+    display: "flex",
+    justifyContent: "space-between",
+    alignItems: "center",
+    fontSize: 16,
+  },
+  lvlTag: { fontSize: 12, color: "#86efac", fontWeight: 800 },
+  upgradeDesc: { fontSize: 12, color: "#94a3b8" },
+  barsRow: { display: "flex", gap: 5 },
+  lvlBar: { flex: 1, height: 7, borderRadius: 999 },
+  buyBtn: {
+    marginTop: 4,
+    padding: "9px 12px",
+    borderRadius: 10,
+    border: "none",
+    fontWeight: 800,
+    fontSize: 13,
+    cursor: "pointer",
+  },
+  mapGrid: {
+    display: "grid",
+    gridTemplateColumns: "repeat(3, 1fr)",
+    gap: 12,
+  },
+  mapCard: {
+    border: "2px solid",
+    borderRadius: 14,
+    padding: 12,
+    display: "flex",
+    flexDirection: "column",
+    gap: 8,
+    cursor: "pointer",
+  },
+  mapPreview: {
+    height: 46,
+    borderRadius: 8,
+  },
+  mapBadge: {
+    marginTop: "auto",
+    textAlign: "center",
+    padding: "7px 10px",
+    borderRadius: 8,
+    fontSize: 12,
+    fontWeight: 900,
+  },
+  driveNowBtn: {
+    marginTop: 6,
+    width: "100%",
+    padding: "14px 20px",
+    borderRadius: 14,
+    border: "none",
+    background: "#22c55e",
+    color: "#052e16",
+    fontSize: 19,
+    fontWeight: 900,
+    cursor: "pointer",
+  },
 };

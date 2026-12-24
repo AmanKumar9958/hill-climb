@@ -1,17 +1,25 @@
 import * as planck from "planck";
 import { TerrainManager, getTerrainHeight } from "./terrain";
+import { MAPS } from "./config";
 
 const FIXED_DT = 1 / 60;
 const WHEEL_RADIUS = 0.58;
 const WHEEL_OFFSET_X = 1.32;
-const WHEEL_OFFSET_Y = -1.2;
+const WHEEL_OFFSET_Y = -1.05;
 const CHECKPOINT_STEP = 200;
 const FUEL_CAN_STEP = 130;
 
-const SPRING_STIFFNESS = 1.8;
-const SPRING_DAMPING = 0.26;
+export function createGameEngine(initialSettings, onCoinsEarned) {
+  let settings = {
+    mapId: initialSettings?.mapId || "countryside",
+    upgrades: {
+      engine: initialSettings?.upgrades?.engine || 1,
+      suspension: initialSettings?.upgrades?.suspension || 1,
+      tires: initialSettings?.upgrades?.tires || 1,
+      fuel: initialSettings?.upgrades?.fuel || 1,
+    },
+  };
 
-export function createGameEngine() {
   let world;
   let terrain;
   let chassis;
@@ -21,7 +29,6 @@ export function createGameEngine() {
   let frontJoint;
   let accumulator = 0;
 
-  let totalCoins = Number(localStorage.getItem("hc_total_coins") || 0);
   let allTimeBest = Number(localStorage.getItem("hc_best_distance") || 0);
 
   let runCoins = 0;
@@ -48,6 +55,11 @@ export function createGameEngine() {
   let popups = [];
   let pendingEvents = [];
 
+  // Computed upgrade stats (recalculated every run)
+  let topWheelSpeed = 26;
+  let fuelBurnGas = 4.0;
+  let fuelBurnIdle = 2.0;
+
   function pushEvent(type) {
     pendingEvents.push(type);
   }
@@ -58,8 +70,7 @@ export function createGameEngine() {
 
   function addCoins(amount) {
     runCoins += amount;
-    totalCoins += amount;
-    localStorage.setItem("hc_total_coins", String(totalCoins));
+    if (onCoinsEarned) onCoinsEarned(amount);
   }
 
   function triggerOut(title, message) {
@@ -72,6 +83,7 @@ export function createGameEngine() {
 
   function spawnItemsAhead(carX) {
     const horizon = carX + 95;
+    const mapId = settings.mapId;
 
     while (nextCoinGroupX < horizon) {
       let baseValue = 5;
@@ -80,7 +92,7 @@ export function createGameEngine() {
 
       for (let i = 0; i < 5; i++) {
         const cx = nextCoinGroupX + i * 2.3;
-        const cy = getTerrainHeight(cx) + 1.25;
+        const cy = getTerrainHeight(cx, mapId) + 1.25;
         const value = i === 2 && nextCoinGroupX > 150 ? baseValue * 5 : baseValue;
         coins.push({
           id: itemIdCounter++,
@@ -97,7 +109,7 @@ export function createGameEngine() {
       fuelCans.push({
         id: itemIdCounter++,
         x: nextFuelCanX,
-        y: getTerrainHeight(nextFuelCanX) + 1.1,
+        y: getTerrainHeight(nextFuelCanX, mapId) + 1.1,
         collected: false,
       });
       nextFuelCanX += FUEL_CAN_STEP;
@@ -112,9 +124,29 @@ export function createGameEngine() {
     }
   }
 
-  function buildWorld() {
-    world = new planck.World({ gravity: new planck.Vec2(0, -18) });
-    terrain = new TerrainManager(world);
+  function buildWorld(nextSettings) {
+    if (nextSettings) {
+      settings = {
+        mapId: nextSettings.mapId || settings.mapId,
+        upgrades: { ...settings.upgrades, ...(nextSettings.upgrades || {}) },
+      };
+    }
+
+    const map = MAPS[settings.mapId] || MAPS.countryside;
+    const u = settings.upgrades;
+
+    // Upgrade formulas (Level 1 = your exact Step 4 feel, Level 5 = maxed beast)
+    topWheelSpeed = 26 + (u.engine - 1) * 3.0;         // 26 -> 38
+    const rearTorque = 52 + (u.engine - 1) * 6.5;      // 52 -> 78
+    const frontTorque = 36 + (u.engine - 1) * 4.5;     // 36 -> 54
+    const springFreq = 2.1 + (u.suspension - 1) * 0.12; // 2.1 -> 2.58 (still tall & bouncy)
+    const springDamp = 0.34 + (u.suspension - 1) * 0.05; // 0.34 -> 0.54 (smoother landings)
+    const wheelFriction = 1.45 + (u.tires - 1) * 0.22; // 1.45 -> 2.33
+    fuelBurnGas = 4.0 - (u.fuel - 1) * 0.45;           // 4.0 -> 2.2
+    fuelBurnIdle = 2.0 - (u.fuel - 1) * 0.22;          // 2.0 -> 1.12
+
+    world = new planck.World({ gravity: new planck.Vec2(0, map.gravity) });
+    terrain = new TerrainManager(world, map.id);
     terrain.update(0);
 
     const startX = 0;
@@ -122,7 +154,7 @@ export function createGameEngine() {
 
     chassis = world.createDynamicBody({
       position: new planck.Vec2(startX, startY),
-      angularDamping: 0.5,
+      angularDamping: 0.5 + (u.suspension - 1) * 0.05,
     });
 
     const lowerBody = chassis.createFixture(new planck.Box(1.85, 0.42), {
@@ -152,7 +184,7 @@ export function createGameEngine() {
 
     const wheelFixtureDef = {
       density: 1.15,
-      friction: 1.45,
+      friction: wheelFriction,
       restitution: 0.15,
       filterGroupIndex: -1,
     };
@@ -182,10 +214,10 @@ export function createGameEngine() {
         {
           collideConnected: false,
           enableMotor: false,
-          maxMotorTorque: 52,
+          maxMotorTorque: rearTorque,
           motorSpeed: 0,
-          frequencyHz: SPRING_STIFFNESS,
-          dampingRatio: SPRING_DAMPING,
+          frequencyHz: springFreq,
+          dampingRatio: springDamp,
         },
         chassis,
         rearWheel,
@@ -199,10 +231,10 @@ export function createGameEngine() {
         {
           collideConnected: false,
           enableMotor: false,
-          maxMotorTorque: 36,
+          maxMotorTorque: frontTorque,
           motorSpeed: 0,
-          frequencyHz: SPRING_STIFFNESS,
-          dampingRatio: SPRING_DAMPING,
+          frequencyHz: springFreq,
+          dampingRatio: springDamp,
         },
         chassis,
         frontWheel,
@@ -284,8 +316,8 @@ export function createGameEngine() {
     if (gas && !brake) {
       rearJoint.enableMotor(true);
       frontJoint.enableMotor(true);
-      rearJoint.setMotorSpeed(-26);
-      frontJoint.setMotorSpeed(-26);
+      rearJoint.setMotorSpeed(-topWheelSpeed);
+      frontJoint.setMotorSpeed(-topWheelSpeed);
       if (angularVel < 4.5) chassis.applyTorque(20, true);
     } else if (brake && !gas) {
       rearJoint.enableMotor(true);
@@ -311,7 +343,7 @@ export function createGameEngine() {
 
     if (isOut) return;
 
-    const burnRate = controls.gas ? 4.0 : 2.0;
+    const burnRate = controls.gas ? fuelBurnGas : fuelBurnIdle;
     fuel = Math.max(0, fuel - burnRate * FIXED_DT);
 
     if (fuel <= 0) {
@@ -430,6 +462,7 @@ export function createGameEngine() {
     const nextFuelDist = upcomingFuel ? Math.max(0, Math.round(upcomingFuel.x - pos.x)) : 0;
 
     return {
+      mapId: settings.mapId,
       chassis: { x: pos.x, y: pos.y, angle: chassis.getAngle() },
       rearMount: { x: rearMount.x, y: rearMount.y },
       frontMount: { x: frontMount.x, y: frontMount.y },
@@ -456,7 +489,6 @@ export function createGameEngine() {
       bestRunDistance,
       allTimeBest,
       runCoins,
-      totalCoins,
       fuel: Math.round(fuel),
       nextFuelDist,
       nextCheckpoint,

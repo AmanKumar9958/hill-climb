@@ -84,11 +84,11 @@ io.on("connection", (socket) => {
         io.to(room.laptopId).emit("controls", {gas: Boolean(gas), brake: Boolean(brake)});
     });
 
-    // 4. Phone sends one-tap actions (restart, pause)
-    socket.on("action", ({ roomCode, type }) => {
+    // 4. Phone sends one-tap actions + optional payload (e.g., upgrade key or map name)
+    socket.on("action", ({ roomCode, type, payload }) => {
         const room = rooms.get(roomCode);
-        if(!room || room.phoneId !== socket.id) return;
-        io.to(room.laptopId).emit("action", { type });
+        if (!room || room.phoneId !== socket.id) return;
+        io.to(room.laptopId).emit("action", { type, payload });
     });
 
     // 4b. Laptop sends live dashboard data (speed, fuel, screen state) to phone

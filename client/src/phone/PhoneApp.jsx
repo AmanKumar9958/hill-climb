@@ -1,5 +1,11 @@
 import { useEffect, useRef, useState } from "react";
 import { socket } from "../socket";
+import {
+  MAP_LIST,
+  UPGRADES,
+  MAX_UPGRADE_LEVEL,
+  getUpgradeCost,
+} from "../laptop/engine/config";
 
 export default function PhoneApp() {
   const [roomInput, setRoomInput] = useState("");
@@ -11,10 +17,10 @@ export default function PhoneApp() {
   const [gasOn, setGasOn] = useState(false);
   const [brakeOn, setBrakeOn] = useState(false);
   const [flashColor, setFlashColor] = useState("");
+  const [garageTab, setGarageTab] = useState("upgrades"); // upgrades | maps
 
-  // Live data sent from the laptop game
   const [gameHud, setGameHud] = useState({
-    screen: "driving", // driving | paused | out
+    screen: "driving", // driving | paused | out | garage
     speedKmh: 0,
     fuel: 100,
     distance: 0,
@@ -23,6 +29,9 @@ export default function PhoneApp() {
     totalCoins: 0,
     outTitle: "",
     outMessage: "",
+    upgrades: { engine: 1, suspension: 1, tires: 1, fuel: 1 },
+    unlockedMaps: ["countryside"],
+    selectedMap: "countryside",
   });
 
   const gasRef = useRef(false);
@@ -90,15 +99,13 @@ export default function PhoneApp() {
     }
 
     socket.on("hud-update", (data) => {
-      setGameHud(data);
-      // Automatically release pedals if run ended or paused so buttons never stick
+      setGameHud((prev) => ({ ...prev, ...data }));
       if (data.screen !== "driving") {
         releaseAllPedals();
       }
     });
 
     socket.on("game-event", ({ type }) => {
-      // Android gets custom vibration patterns; iPhone gets crisp screen border flash
       if (type === "coin") {
         if (navigator.vibrate) navigator.vibrate(15);
         triggerFlash("#facc15");
@@ -175,13 +182,13 @@ export default function PhoneApp() {
     });
   };
 
-  const sendAction = (type) => {
+  const sendAction = (type, payload) => {
     if (!activeRoom) return;
-    if (navigator.vibrate) navigator.vibrate(25);
-    socket.emit("action", { roomCode: activeRoom, type });
+    if (navigator.vibrate) navigator.vibrate(22);
+    socket.emit("action", { roomCode: activeRoom, type, payload });
   };
 
-  // 1. Join Screen
+  // 1. Manual Room ID Join Screen
   if (status !== "connected") {
     return (
       <div style={styles.joinPage}>
@@ -208,7 +215,146 @@ export default function PhoneApp() {
     );
   }
 
-  // 2. Auto-Switched Game Over Remote (when crashed or out of fuel)
+  // 2. Auto-Switched GARAGE Remote Screen
+  if (gameHud.screen === "garage") {
+    const upgrades = gameHud.upgrades || { engine: 1, suspension: 1, tires: 1, fuel: 1 };
+    const unlockedMaps = gameHud.unlockedMaps || ["countryside"];
+
+    return (
+      <div
+        style={{
+          ...styles.garagePage,
+          boxShadow: flashColor ? `inset 0 0 0 5px ${flashColor}` : "none",
+        }}
+      >
+        <div style={styles.garageTopBar}>
+          <span style={{ fontWeight: 900, fontSize: 16 }}>GARAGE</span>
+
+          <div style={styles.tabGroup}>
+            <button
+              onClick={() => setGarageTab("upgrades")}
+              style={{
+                ...styles.tabBtn,
+                background: garageTab === "upgrades" ? "#38bdf8" : "#334155",
+                color: garageTab === "upgrades" ? "#0f172a" : "#f8fafc",
+              }}
+            >
+              Upgrades
+            </button>
+            <button
+              onClick={() => setGarageTab("maps")}
+              style={{
+                ...styles.tabBtn,
+                background: garageTab === "maps" ? "#38bdf8" : "#334155",
+                color: garageTab === "maps" ? "#0f172a" : "#f8fafc",
+              }}
+            >
+              Maps
+            </button>
+          </div>
+
+          <span style={styles.phoneCoins}>{gameHud.totalCoins} c</span>
+        </div>
+
+        <div style={styles.garageBody}>
+          {garageTab === "upgrades" ? (
+            <div style={styles.phoneGrid2}>
+              {UPGRADES.map((u) => {
+                const lvl = upgrades[u.key] || 1;
+                const cost = getUpgradeCost(u.key, lvl);
+                const canAfford = cost !== null && gameHud.totalCoins >= cost;
+
+                return (
+                  <button
+                    key={u.key}
+                    onClick={() => sendAction("buy-upgrade", { key: u.key })}
+                    style={{
+                      ...styles.phoneCardBtn,
+                      borderColor: canAfford ? "#facc15" : "#334155",
+                    }}
+                  >
+                    <div style={styles.phoneCardTop}>
+                      <strong>{u.name}</strong>
+                      <span style={{ color: "#86efac", fontSize: 12 }}>
+                        Lv.{lvl}/{MAX_UPGRADE_LEVEL}
+                      </span>
+                    </div>
+                    <div style={styles.phoneBars}>
+                      {[1, 2, 3, 4, 5].map((n) => (
+                        <span
+                          key={n}
+                          style={{
+                            ...styles.phoneBar,
+                            background: n <= lvl ? "#22c55e" : "#334155",
+                          }}
+                        />
+                      ))}
+                    </div>
+                    <span
+                      style={{
+                        fontSize: 13,
+                        fontWeight: 800,
+                        color: cost === null ? "#94a3b8" : canAfford ? "#facc15" : "#64748b",
+                      }}
+                    >
+                      {cost === null ? "MAX LEVEL" : `Upgrade • ${cost} coins`}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          ) : (
+            <div style={styles.phoneGrid3}>
+              {MAP_LIST.map((m) => {
+                const unlocked = unlockedMaps.includes(m.id);
+                const selected = gameHud.selectedMap === m.id;
+                const canBuy = !unlocked && gameHud.totalCoins >= m.cost;
+
+                return (
+                  <button
+                    key={m.id}
+                    onClick={() => sendAction("select-map", { mapId: m.id })}
+                    style={{
+                      ...styles.phoneCardBtn,
+                      borderColor: selected ? "#22c55e" : canBuy ? "#facc15" : "#334155",
+                      background: selected ? "#14532d" : "#1e293b",
+                    }}
+                  >
+                    <strong style={{ fontSize: 15 }}>{m.name}</strong>
+                    <span style={{ fontSize: 11, color: "#cbd5e1" }}>
+                      {m.description}
+                    </span>
+                    <span
+                      style={{
+                        marginTop: "auto",
+                        fontSize: 12,
+                        fontWeight: 900,
+                        color: selected
+                          ? "#86efac"
+                          : unlocked
+                            ? "#38bdf8"
+                            : canBuy
+                              ? "#facc15"
+                              : "#64748b",
+                      }}
+                    >
+                      {selected ? "SELECTED" : unlocked ? "TAP TO USE" : `UNLOCK • ${m.cost}`}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          )}
+        </div>
+
+        <button onClick={() => sendAction("close-garage")} style={styles.driveFooterBtn}>
+          DRIVE NOW
+        </button>
+      </div>
+    );
+  }
+
+  // 3. Auto-Switched Game Over Remote
   if (gameHud.screen === "out") {
     return (
       <div
@@ -218,8 +364,8 @@ export default function PhoneApp() {
         }}
       >
         <div style={styles.outBadge}>OUT!</div>
-        <h2 style={{ fontSize: 28, fontWeight: 900 }}>{gameHud.outTitle || "GAME OVER"}</h2>
-        <p style={{ color: "#cbd5e1", fontSize: 15 }}>{gameHud.outMessage}</p>
+        <h2 style={{ fontSize: 26, fontWeight: 900 }}>{gameHud.outTitle || "GAME OVER"}</h2>
+        <p style={{ color: "#cbd5e1", fontSize: 14 }}>{gameHud.outMessage}</p>
 
         <div style={styles.summaryRow}>
           <div style={styles.summaryBox}>
@@ -227,28 +373,36 @@ export default function PhoneApp() {
             <strong style={styles.summaryVal}>{gameHud.bestRunDistance} m</strong>
           </div>
           <div style={styles.summaryBox}>
-            <span style={styles.dashLabel}>COINS EARNED</span>
+            <span style={styles.dashLabel}>TOTAL COINS</span>
             <strong style={{ ...styles.summaryVal, color: "#facc15" }}>
-              +{gameHud.runCoins}
+              {gameHud.totalCoins}
             </strong>
           </div>
         </div>
 
-        <button onClick={() => sendAction("restart")} style={styles.bigPlayBtn}>
-          PLAY AGAIN
-        </button>
+        <div style={styles.remoteBtnRow}>
+          <button onClick={() => sendAction("restart")} style={styles.bigPlayBtn}>
+            PLAY AGAIN
+          </button>
+          <button onClick={() => sendAction("open-garage")} style={styles.bigGarageBtn}>
+            GARAGE
+          </button>
+        </div>
       </div>
     );
   }
 
-  // 3. Auto-Switched Pause Remote
+  // 4. Auto-Switched Pause Remote
   if (gameHud.screen === "paused") {
     return (
       <div style={styles.remoteScreen}>
         <h2 style={{ fontSize: 28, fontWeight: 900 }}>GAME PAUSED</h2>
-        <div style={{ display: "flex", gap: 14, width: "100%", maxWidth: 420 }}>
+        <div style={styles.remoteBtnRow}>
           <button onClick={() => sendAction("pause")} style={styles.bigPlayBtn}>
             RESUME
+          </button>
+          <button onClick={() => sendAction("open-garage")} style={styles.bigGarageBtn}>
+            GARAGE
           </button>
           <button onClick={() => sendAction("restart")} style={styles.bigSecondaryBtn}>
             RESTART
@@ -258,7 +412,7 @@ export default function PhoneApp() {
     );
   }
 
-  // 4. Driving Screen: Left BRAKE | Center Live Dashboard | Right GAS
+  // 5. Driving Screen: Left BRAKE | Center Live Dashboard | Right GAS
   const fuelColor =
     gameHud.fuel <= 25 ? "#ef4444" : gameHud.fuel <= 50 ? "#facc15" : "#22c55e";
   const borderGlow = flashColor
@@ -269,13 +423,15 @@ export default function PhoneApp() {
 
   return (
     <div style={{ ...styles.controllerPage, boxShadow: borderGlow }}>
-      {/* Top Mini Bar */}
       <div style={styles.topBar}>
         <span>Room <strong>{activeRoom}</strong></span>
         <span style={{ color: "#94a3b8" }}>
           {pingMs !== null ? `${pingMs} ms` : "Live"}
         </span>
-        <div style={{ display: "flex", gap: 8 }}>
+        <div style={{ display: "flex", gap: 6 }}>
+          <button onClick={() => sendAction("open-garage")} style={styles.miniGarageBtn}>
+            Garage
+          </button>
           <button onClick={() => sendAction("pause")} style={styles.pauseBtn}>
             Pause
           </button>
@@ -285,9 +441,7 @@ export default function PhoneApp() {
         </div>
       </div>
 
-      {/* Main Controls Row */}
       <div style={styles.pedalsArea}>
-        {/* BRAKE PEDAL */}
         <div
           onPointerDown={(e) => {
             e.currentTarget.setPointerCapture(e.pointerId);
@@ -305,7 +459,6 @@ export default function PhoneApp() {
           <span style={styles.pedalSub}>Tilt Left / Reverse</span>
         </div>
 
-        {/* CENTER LIVE DASHBOARD (Your Phone USP) */}
         <div style={styles.dashboard}>
           <div style={styles.speedBlock}>
             <span style={styles.speedNum}>{gameHud.speedKmh}</span>
@@ -347,7 +500,6 @@ export default function PhoneApp() {
           </div>
         </div>
 
-        {/* GAS PEDAL */}
         <div
           onPointerDown={(e) => {
             e.currentTarget.setPointerCapture(e.pointerId);
@@ -421,34 +573,38 @@ const styles = {
     alignItems: "center",
     justifyContent: "space-between",
     background: "#1e293b",
-    padding: "8px 14px",
+    padding: "8px 12px",
     borderRadius: 12,
     fontSize: 13,
   },
+  miniGarageBtn: {
+    padding: "6px 10px",
+    borderRadius: 8,
+    border: "none",
+    background: "#facc15",
+    color: "#0f172a",
+    fontWeight: 800,
+    fontSize: 12,
+  },
   pauseBtn: {
-    padding: "6px 12px",
+    padding: "6px 10px",
     borderRadius: 8,
     border: "none",
     background: "#475569",
     color: "#f8fafc",
     fontWeight: 700,
-    fontSize: 13,
+    fontSize: 12,
   },
   actionBtn: {
-    padding: "6px 12px",
+    padding: "6px 10px",
     borderRadius: 8,
     border: "none",
     background: "#38bdf8",
     color: "#0f172a",
     fontWeight: 700,
-    fontSize: 13,
+    fontSize: 12,
   },
-  pedalsArea: {
-    flex: 1,
-    display: "flex",
-    gap: 10,
-    minHeight: 0,
-  },
+  pedalsArea: { flex: 1, display: "flex", gap: 10, minHeight: 0 },
   pedal: {
     flex: 1.25,
     borderRadius: 18,
@@ -483,12 +639,7 @@ const styles = {
   },
   speedNum: { fontSize: 40, fontWeight: 900, color: "#f8fafc" },
   dashLabel: { fontSize: 10, fontWeight: 800, color: "#94a3b8", letterSpacing: 1 },
-  fuelSection: {
-    width: "100%",
-    display: "flex",
-    flexDirection: "column",
-    gap: 5,
-  },
+  fuelSection: { width: "100%", display: "flex", flexDirection: "column", gap: 5 },
   fuelRow: { display: "flex", justifyContent: "space-between", alignItems: "center" },
   fuelTrack: {
     width: "100%",
@@ -526,7 +677,7 @@ const styles = {
     alignItems: "center",
     justifyContent: "center",
     padding: 20,
-    gap: 12,
+    gap: 10,
     textAlign: "center",
     touchAction: "none",
     userSelect: "none",
@@ -540,13 +691,7 @@ const styles = {
     fontWeight: 900,
     letterSpacing: 2,
   },
-  summaryRow: {
-    display: "flex",
-    gap: 12,
-    width: "100%",
-    maxWidth: 360,
-    margin: "4px 0",
-  },
+  summaryRow: { display: "flex", gap: 12, width: "100%", maxWidth: 400, margin: "4px 0" },
   summaryBox: {
     flex: 1,
     background: "#1e293b",
@@ -558,26 +703,114 @@ const styles = {
     gap: 4,
   },
   summaryVal: { fontSize: 22, fontWeight: 900, color: "#f8fafc" },
+  remoteBtnRow: { display: "flex", gap: 10, width: "100%", maxWidth: 460 },
   bigPlayBtn: {
-    width: "100%",
-    maxWidth: 360,
-    padding: "16px 24px",
+    flex: 1,
+    padding: "15px 16px",
     borderRadius: 14,
     border: "none",
     background: "#22c55e",
     color: "#052e16",
-    fontSize: 20,
+    fontSize: 17,
     fontWeight: 900,
-    letterSpacing: 1,
+  },
+  bigGarageBtn: {
+    flex: 1,
+    padding: "15px 16px",
+    borderRadius: 14,
+    border: "none",
+    background: "#facc15",
+    color: "#0f172a",
+    fontSize: 17,
+    fontWeight: 900,
   },
   bigSecondaryBtn: {
     flex: 1,
-    padding: "16px 20px",
+    padding: "15px 16px",
     borderRadius: 14,
     border: "none",
     background: "#38bdf8",
     color: "#0f172a",
+    fontSize: 17,
+    fontWeight: 900,
+  },
+  garagePage: {
+    height: "100dvh",
+    width: "100vw",
+    display: "flex",
+    flexDirection: "column",
+    padding: 10,
+    gap: 10,
+    userSelect: "none",
+    WebkitUserSelect: "none",
+  },
+  garageTopBar: {
+    display: "flex",
+    alignItems: "center",
+    justifyContent: "space-between",
+    background: "#1e293b",
+    padding: "8px 12px",
+    borderRadius: 12,
+  },
+  tabGroup: { display: "flex", gap: 6 },
+  tabBtn: {
+    padding: "6px 14px",
+    borderRadius: 8,
+    border: "none",
+    fontWeight: 800,
+    fontSize: 13,
+  },
+  phoneCoins: {
+    background: "#0f172a",
+    color: "#facc15",
+    padding: "5px 10px",
+    borderRadius: 999,
+    fontWeight: 900,
+    fontSize: 13,
+  },
+  garageBody: { flex: 1, overflowY: "auto", minHeight: 0 },
+  phoneGrid2: {
+    display: "grid",
+    gridTemplateColumns: "1fr 1fr",
+    gap: 8,
+    height: "100%",
+  },
+  phoneGrid3: {
+    display: "grid",
+    gridTemplateColumns: "repeat(3, 1fr)",
+    gap: 8,
+    height: "100%",
+  },
+  phoneCardBtn: {
+    background: "#1e293b",
+    border: "2px solid #334155",
+    borderRadius: 14,
+    padding: 10,
+    color: "#f8fafc",
+    display: "flex",
+    flexDirection: "column",
+    justifyContent: "space-between",
+    gap: 6,
+    textAlign: "left",
+  },
+  phoneCardTop: {
+    display: "flex",
+    justifyContent: "space-between",
+    alignItems: "center",
+    width: "100%",
+    fontSize: 14,
+  },
+  phoneBars: { display: "flex", gap: 4, width: "100%" },
+  phoneBar: { flex: 1, height: 6, borderRadius: 999 },
+  driveFooterBtn: {
+    width: "100%",
+    padding: "13px 16px",
+    borderRadius: 14,
+    border: "none",
+    background: "#22c55e",
+    color: "#052e16",
     fontSize: 18,
     fontWeight: 900,
+    letterSpacing: 1,
   },
 };
