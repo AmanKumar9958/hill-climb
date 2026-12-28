@@ -117,7 +117,8 @@ async function createRoom(callback) {
       settled = true;
       await channel.track({ role: "laptop", clientId });
       if (typeof callback === "function") {
-        callback({ roomCode, lanIp: "" });
+        const lanIp = typeof __LAN_IP__ !== "undefined" ? __LAN_IP__ : "";
+        callback({ roomCode, lanIp });
       }
     } else if (
       (status === "CHANNEL_ERROR" || status === "TIMED_OUT") &&
