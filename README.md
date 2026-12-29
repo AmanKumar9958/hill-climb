@@ -1,40 +1,51 @@
-# Hill Climb Remote
+<p align="center">
+  <img src="./public/favicon.webp" alt="Hill Climb Remote Icon" width="80" />
+</p>
 
-Hill Climb Remote is a browser-based 2D physics hill-climbing game where your laptop acts as the game screen and any smartphone (iOS or Android) turns into a wireless real-time controller—with zero app downloads required. Players simply scan a QR code or enter a 6-digit Room ID on their phone to start driving over endless hills using low-latency WebSockets.
+<h1 align="center">Hill Climb Remote</h1>
+
+<p align="center">
+  A browser-based 2D physics hill-climbing game where your laptop is the game screen and any smartphone (iOS or Android) turns into a wireless real-time controller—with zero app downloads required.
+</p>
+
+---
+
+Hill Climb Remote lets players scan a QR code or enter a 6-digit Room ID on their phone to start driving over endless hills using low-latency WebSockets powered by **Supabase Realtime**.
 
 ## Key Features
 
-- **Instant Phone Pairing**: Connects any iPhone or Android browser via QR code or 6-digit Room ID over Socket.io with low-latency two-way sync.
+- **Instant Phone Pairing**: Connects any iPhone or Android browser via QR code or 6-digit Room ID over Supabase Realtime (Broadcast & Presence) with low-latency two-way sync.
 - **Two-Way Controller USP**: Displays live speed, fuel, distance, and coins right between the Gas and Brake pedals, triggers vibration/visual feedback on game events, and automatically switches to Pause and Play Again remotes when needed.
 - **Authentic Hill Climb Physics & Loop**: Powered by Planck.js and HTML5 Canvas with tall spring suspension, endless procedural hills, coins, fuel cans, 200m checkpoints, flip/air-time bonuses, and Driver Down / Out of Fuel states.
 - **Audio & Visuals**: Real-time synthesized engine sound and SFX via the Web Audio API, plus dirt spray and exhaust particle effects.
 
 ## Tech Stack
 
-- **Frontend (`client/`)**: React 19, Vite, Planck.js (`planck`), HTML5 Canvas, Web Audio API, `qrcode.react`, `socket.io-client`
-- **Backend (`server/`)**: Node.js, Express 5, Socket.io 4
+- **Frontend (`client/`)**: React 19, Vite, Planck.js (`planck`), HTML5 Canvas, Web Audio API, `qrcode.react`
+- **Realtime Transport**: Supabase Realtime (`@supabase/supabase-js` Broadcast & Presence)
 
 ## Project Structure
 
 ```text
 hill-climb/
-├── client/
-│   ├── src/
-│   │   ├── App.jsx                 # Routes "/" (Laptop) and "/play" (Phone)
-│   │   ├── socket.js               # Socket.io client setup (VITE_BACKEND_URL or local proxy)
-│   │   ├── laptop/
-│   │   │   ├── LaptopApp.jsx       # Room pairing UI (QR code & 6-digit code) + game host
-│   │   │   ├── GameCanvas.jsx      # Game loop, HUD sync, and event triggers
-│   │   │   └── engine/
-│   │   │       ├── physics.js      # Planck.js vehicle, suspension, pickups, and crash detection
-│   │   │       ├── terrain.js      # Endless procedural hill generation
-│   │   │       ├── renderer.js     # HTML5 Canvas rendering and particle effects
-│   │   │       └── audio.js        # Web Audio API synthesized engine & SFX
-│   │   └── phone/
-│   │       └── PhoneApp.jsx        # Mobile Gas/Brake pedals, live HUD, haptics & remote actions
-│   └── vite.config.js              # Dev server (port 5000) + /socket.io proxy to port 3001
-└── server/
-    └── server.js                   # Express + Socket.io room & two-way relay server (port 3001)
+├── public/
+│   └── favicon.webp                # App icon
+└── client/
+    ├── .env                        # Supabase URL & publishable key
+    ├── vite.config.js              # Dev server config (port 5000, host: true)
+    └── src/
+        ├── App.jsx                 # Routes "/" (Laptop) and "/play" (Phone)
+        ├── socket.js               # Supabase Realtime adapter (Broadcast + Presence)
+        ├── laptop/
+        │   ├── LaptopApp.jsx       # Room pairing UI (QR code & 6-digit code) + game host
+        │   ├── GameCanvas.jsx      # Game loop, HUD sync, and event triggers
+        │   └── engine/
+        │       ├── physics.js      # Planck.js vehicle, suspension, pickups, and crash detection
+        │       ├── terrain.js      # Endless procedural hill generation
+        │       ├── renderer.js     # HTML5 Canvas rendering and particle effects
+        │       └── audio.js        # Web Audio API synthesized engine & SFX
+        └── phone/
+            └── PhoneApp.jsx        # Mobile Gas/Brake pedals, live HUD, haptics & remote actions
 ```
 
 ## Getting Started
@@ -42,18 +53,18 @@ hill-climb/
 ### Prerequisites
 
 - Node.js (v18+ recommended) and npm
+- A [Supabase](https://supabase.com/) project (used for Realtime Broadcast & Presence—no database tables required)
 
-### 1. Start the Signaling & Relay Server
+### 1. Configure Environment Variables
 
-```bash
-cd server
-npm install
-npm run dev
+In `client/.env`:
+
+```env
+VITE_SUPABASE_URL=https://your-project-ref.supabase.co
+VITE_SUPABASE_PUBLISHABLE_KEY=your-supabase-publishable-key
 ```
 
-The server starts on `http://0.0.0.0:3001` (or `process.env.PORT`).
-
-### 2. Start the Client
+### 2. Install & Run the Client
 
 ```bash
 cd client
@@ -63,20 +74,16 @@ npm run dev
 
 The Vite dev server runs on port `5000` with `host: true` so devices on your local Wi-Fi can connect.
 
-### Environment Configuration
-
-In `client/.env`:
-- **Remote / Deployed Backend**: Set `VITE_BACKEND_URL` to your deployed Socket.io server URL (e.g., `VITE_BACKEND_URL=https://hill-climb.onrender.com`).
-- **Local Development**: Leave `VITE_BACKEND_URL` unset or empty to use Vite's built-in `/socket.io` WebSocket proxy to `http://localhost:3001`.
-
 ## How to Play
 
-1. Open the app on your **laptop** (`http://localhost:5000/`). A 6-digit Room ID and QR code will appear.
-2. On your **smartphone** (connected to the same Wi-Fi if running locally, or over the internet if using a deployed backend), scan the QR code or navigate to `/play` and enter the 6-digit Room ID.
+1. Open the app on your **laptop** (`http://localhost:5000/`, or `http://<your-lan-ip>:5000/` when testing locally with a phone on the same Wi-Fi). A 6-digit Room ID and QR code will appear.
+2. On your **smartphone**, scan the QR code or navigate to `/play` and enter the 6-digit Room ID.
 3. Use the **Gas** and **Brake** pedals on your phone to drive, balance mid-air for flips, collect coins and fuel cans, and pass 200m checkpoints.
 
-## Socket.io Events Overview
+## Realtime Events Overview
 
-- **Pairing**: `create-room`, `join-room`, `phone-connected`, `phone-disconnected`, `host-disconnected`, `replace-by-new-phone`
-- **Phone → Laptop**: `controls` (`gas`, `brake`), `action` (`pause`, `restart`, etc.)
-- **Laptop → Phone**: `hud-update` (live speed, fuel, distance, coins, screen state), `game-event` (`coin`, `fuel`, `flip`, `crash`), `ping-check`
+All communication runs over a per-room Supabase Realtime channel (`hill-climb-room-<roomCode>`):
+
+- **Pairing & Presence**: Laptop and phone track presence (`role: "laptop" | "phone"`) to verify rooms and detect disconnects (`phone-connected`, `phone-disconnected`, `host-disconnected`, `replaced-by-new-phone`).
+- **Phone → Laptop**: `controls` (`gas`, `brake`), `action` (`pause`, `restart`, upgrades, map selection)
+- **Laptop → Phone**: `hud-update` (live speed, fuel, distance, coins, screen state), `game-event` (`coin`, `fuel`, `checkpoint`, `flip`, `crash`), `ping-check` / `ping-ack`
