@@ -2,6 +2,8 @@ import { useEffect, useRef, useState } from "react";
 import { socket } from "../socket";
 import {
   MAP_LIST,
+  VEHICLE_LIST,
+  CHARACTER_LIST,
   UPGRADES,
   MAX_UPGRADE_LEVEL,
   getUpgradeCost,
@@ -17,10 +19,17 @@ export default function PhoneApp() {
   const [gasOn, setGasOn] = useState(false);
   const [brakeOn, setBrakeOn] = useState(false);
   const [flashColor, setFlashColor] = useState("");
-  const [garageTab, setGarageTab] = useState("upgrades"); // upgrades | maps
+  const [garageTab, setGarageTab] = useState("upgrades");
+
+  // Track real phone orientation + optional manual Landscape toggle
+  const [isPhysicalLandscape, setIsPhysicalLandscape] = useState(
+    () => window.innerWidth > window.innerHeight
+  );
+  // const [forceLandscape, setForceLandscape] = useState(false);
+  const [forceLandscape, setForceLandscape] = useState(true);
 
   const [gameHud, setGameHud] = useState({
-    screen: "driving", // driving | paused | out | garage
+    screen: "driving",
     speedKmh: 0,
     fuel: 100,
     distance: 0,
@@ -32,12 +41,57 @@ export default function PhoneApp() {
     upgrades: { engine: 1, suspension: 1, tires: 1, fuel: 1 },
     unlockedMaps: ["countryside"],
     selectedMap: "countryside",
+    unlockedVehicles: ["jeep"],
+    selectedVehicle: "jeep",
+    unlockedCharacters: ["racer"],
+    selectedCharacter: "racer",
   });
 
   const gasRef = useRef(false);
   const brakeRef = useRef(false);
   const activeRoomRef = useRef("");
   const flashTimerRef = useRef(null);
+
+  useEffect(() => {
+    const onResize = () => {
+      setIsPhysicalLandscape(window.innerWidth > window.innerHeight);
+    };
+    window.addEventListener("resize", onResize);
+    window.addEventListener("orientationchange", onResize);
+    return () => {
+      window.removeEventListener("resize", onResize);
+      window.removeEventListener("orientationchange", onResize);
+    };
+  }, []);
+
+  const useLandscape = isPhysicalLandscape || forceLandscape;
+  const needsCssRotate = forceLandscape && !isPhysicalLandscape;
+
+  // Keeps the whole controller fitted cleanly in Portrait OR forced Landscape
+  const getShellStyle = (extra = {}) => {
+    if (needsCssRotate) {
+      return {
+        position: "fixed",
+        top: "50%",
+        left: "50%",
+        width: "100dvh",
+        height: "100vw",
+        transform: "translate(-50%, -50%) rotate(90deg)",
+        overflow: "hidden",
+        background: "#0f172a",
+        ...extra,
+      };
+    }
+    return {
+      position: "fixed",
+      inset: 0,
+      width: "100vw",
+      height: "100dvh",
+      overflow: "hidden",
+      background: "#0f172a",
+      ...extra,
+    };
+  };
 
   const triggerFlash = (color) => {
     setFlashColor(color);
@@ -77,7 +131,7 @@ export default function PhoneApp() {
         setActiveRoom(res.roomCode);
         setStatus("connected");
         if ("wakeLock" in navigator) {
-          navigator.wakeLock.request("screen").catch(() => {});
+          navigator.wakeLock.request("screen").catch(() => { });
         }
       } else {
         setStatus("error");
@@ -188,12 +242,23 @@ export default function PhoneApp() {
     socket.emit("action", { roomCode: activeRoom, type, payload });
   };
 
-  // 1. Manual Room ID Join Screen
+  // Small button to flip between Portrait and Forced Landscape whenever desired
+  const renderModeToggle = () =>
+    !isPhysicalLandscape ? (
+      <button
+        onClick={() => setForceLandscape((v) => !v)}
+        style={styles.rotateBtn}
+      >
+        {forceLandscape ? "Portrait" : "Landscape"}
+      </button>
+    ) : null;
+
+  // 1. Manual Room ID Join Screen (Always comfortable in Portrait)
   if (status !== "connected") {
     return (
       <div style={styles.joinPage}>
-        <h2 style={{ fontSize: 24 }}>Phone Controller</h2>
-        <p style={{ color: "#94a3b8", textAlign: "center" }}>
+        <h2 style={{ fontSize: 26, fontWeight: 900 }}>Hill Climb Controller</h2>
+        <p style={{ color: "#94a3b8", textAlign: "center", fontSize: 14 }}>
           Enter the 6-digit Room ID shown on your laptop
         </p>
 
@@ -210,55 +275,69 @@ export default function PhoneApp() {
           {status === "connecting" ? "Connecting..." : "Connect"}
         </button>
 
-        {errorMsg && <p style={{ color: "#f87171", textAlign: "center" }}>{errorMsg}</p>}
+        {errorMsg && (
+          <p style={{ color: "#f87171", textAlign: "center", fontSize: 14 }}>
+            {errorMsg}
+          </p>
+        )}
       </div>
     );
   }
 
-  // 2. Auto-Switched GARAGE Remote Screen
+  // 2. GARAGE Remote Screen (Stacked in Portrait, Grid in Landscape)
   if (gameHud.screen === "garage") {
     const upgrades = gameHud.upgrades || { engine: 1, suspension: 1, tires: 1, fuel: 1 };
     const unlockedMaps = gameHud.unlockedMaps || ["countryside"];
+    const unlockedVehicles = gameHud.unlockedVehicles || ["jeep"];
+    const unlockedCharacters = gameHud.unlockedCharacters || ["racer"];
+
+    const tabs = [
+      { id: "upgrades", label: "Upgrades" },
+      { id: "vehicles", label: "Vehicles" },
+      { id: "characters", label: "Driver" },
+      { id: "maps", label: "Maps" },
+    ];
+
+    const listGridStyle = useLandscape
+      ? garageTab === "maps"
+        ? styles.phoneGrid3
+        : styles.phoneGrid2
+      : styles.portraitStack;
 
     return (
       <div
-        style={{
+        style={getShellStyle({
           ...styles.garagePage,
           boxShadow: flashColor ? `inset 0 0 0 5px ${flashColor}` : "none",
-        }}
+        })}
       >
-        <div style={styles.garageTopBar}>
-          <span style={{ fontWeight: 900, fontSize: 16 }}>GARAGE</span>
-
-          <div style={styles.tabGroup}>
-            <button
-              onClick={() => setGarageTab("upgrades")}
-              style={{
-                ...styles.tabBtn,
-                background: garageTab === "upgrades" ? "#38bdf8" : "#334155",
-                color: garageTab === "upgrades" ? "#0f172a" : "#f8fafc",
-              }}
-            >
-              Upgrades
-            </button>
-            <button
-              onClick={() => setGarageTab("maps")}
-              style={{
-                ...styles.tabBtn,
-                background: garageTab === "maps" ? "#38bdf8" : "#334155",
-                color: garageTab === "maps" ? "#0f172a" : "#f8fafc",
-              }}
-            >
-              Maps
-            </button>
+        <div style={styles.garageHeaderRow}>
+          <strong style={{ fontSize: 16 }}>GARAGE</strong>
+          <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+            <span style={styles.phoneCoins}>{gameHud.totalCoins} coins</span>
+            {renderModeToggle()}
           </div>
+        </div>
 
-          <span style={styles.phoneCoins}>{gameHud.totalCoins} c</span>
+        <div style={styles.tabGroup}>
+          {tabs.map((t) => (
+            <button
+              key={t.id}
+              onClick={() => setGarageTab(t.id)}
+              style={{
+                ...styles.tabBtn,
+                background: garageTab === t.id ? "#38bdf8" : "#1e293b",
+                color: garageTab === t.id ? "#0f172a" : "#f8fafc",
+              }}
+            >
+              {t.label}
+            </button>
+          ))}
         </div>
 
         <div style={styles.garageBody}>
-          {garageTab === "upgrades" ? (
-            <div style={styles.phoneGrid2}>
+          {garageTab === "upgrades" && (
+            <div style={listGridStyle}>
               {UPGRADES.map((u) => {
                 const lvl = upgrades[u.key] || 1;
                 const cost = getUpgradeCost(u.key, lvl);
@@ -279,6 +358,9 @@ export default function PhoneApp() {
                         Lv.{lvl}/{MAX_UPGRADE_LEVEL}
                       </span>
                     </div>
+                    {!useLandscape && (
+                      <span style={{ fontSize: 12, color: "#94a3b8" }}>{u.desc}</span>
+                    )}
                     <div style={styles.phoneBars}>
                       {[1, 2, 3, 4, 5].map((n) => (
                         <span
@@ -294,7 +376,12 @@ export default function PhoneApp() {
                       style={{
                         fontSize: 13,
                         fontWeight: 800,
-                        color: cost === null ? "#94a3b8" : canAfford ? "#facc15" : "#64748b",
+                        color:
+                          cost === null
+                            ? "#94a3b8"
+                            : canAfford
+                              ? "#facc15"
+                              : "#64748b",
                       }}
                     >
                       {cost === null ? "MAX LEVEL" : `Upgrade • ${cost} coins`}
@@ -303,8 +390,92 @@ export default function PhoneApp() {
                 );
               })}
             </div>
-          ) : (
-            <div style={styles.phoneGrid3}>
+          )}
+
+          {garageTab === "vehicles" && (
+            <div style={listGridStyle}>
+              {VEHICLE_LIST.map((v) => {
+                const unlocked = unlockedVehicles.includes(v.id);
+                const selected = gameHud.selectedVehicle === v.id;
+                const canBuy = !unlocked && gameHud.totalCoins >= v.cost;
+
+                return (
+                  <button
+                    key={v.id}
+                    onClick={() => sendAction("select-vehicle", { vehicleId: v.id })}
+                    style={{
+                      ...styles.phoneCardBtn,
+                      borderColor: selected ? "#22c55e" : canBuy ? "#facc15" : "#334155",
+                      background: selected ? "#14532d" : "#1e293b",
+                    }}
+                  >
+                    <strong style={{ fontSize: 16 }}>{v.name}</strong>
+                    <span style={{ fontSize: 12, color: "#cbd5e1" }}>{v.description}</span>
+                    <span
+                      style={{
+                        marginTop: 4,
+                        fontSize: 13,
+                        fontWeight: 900,
+                        color: selected
+                          ? "#86efac"
+                          : unlocked
+                            ? "#38bdf8"
+                            : canBuy
+                              ? "#facc15"
+                              : "#64748b",
+                      }}
+                    >
+                      {selected ? "SELECTED" : unlocked ? "TAP TO USE" : `UNLOCK • ${v.cost} coins`}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          )}
+
+          {garageTab === "characters" && (
+            <div style={listGridStyle}>
+              {CHARACTER_LIST.map((ch) => {
+                const unlocked = unlockedCharacters.includes(ch.id);
+                const selected = gameHud.selectedCharacter === ch.id;
+                const canBuy = !unlocked && gameHud.totalCoins >= ch.cost;
+
+                return (
+                  <button
+                    key={ch.id}
+                    onClick={() => sendAction("select-character", { characterId: ch.id })}
+                    style={{
+                      ...styles.phoneCardBtn,
+                      borderColor: selected ? "#22c55e" : canBuy ? "#facc15" : "#334155",
+                      background: selected ? "#14532d" : "#1e293b",
+                    }}
+                  >
+                    <strong style={{ fontSize: 16 }}>{ch.name}</strong>
+                    <span style={{ fontSize: 12, color: "#cbd5e1" }}>{ch.description}</span>
+                    <span
+                      style={{
+                        marginTop: 4,
+                        fontSize: 13,
+                        fontWeight: 900,
+                        color: selected
+                          ? "#86efac"
+                          : unlocked
+                            ? "#38bdf8"
+                            : canBuy
+                              ? "#facc15"
+                              : "#64748b",
+                      }}
+                    >
+                      {selected ? "SELECTED" : unlocked ? "TAP TO USE" : `UNLOCK • ${ch.cost} coins`}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          )}
+
+          {garageTab === "maps" && (
+            <div style={listGridStyle}>
               {MAP_LIST.map((m) => {
                 const unlocked = unlockedMaps.includes(m.id);
                 const selected = gameHud.selectedMap === m.id;
@@ -320,13 +491,21 @@ export default function PhoneApp() {
                       background: selected ? "#14532d" : "#1e293b",
                     }}
                   >
+                    <div
+                      style={{
+                        height: 22,
+                        width: "100%",
+                        borderRadius: 6,
+                        background: `linear-gradient(180deg, ${m.skyTop}, ${m.surfaceColor})`,
+                      }}
+                    />
                     <strong style={{ fontSize: 15 }}>{m.name}</strong>
-                    <span style={{ fontSize: 11, color: "#cbd5e1" }}>
+                    <span style={{ fontSize: 12, color: "#cbd5e1" }}>
                       {m.description}
                     </span>
                     <span
                       style={{
-                        marginTop: "auto",
+                        marginTop: 2,
                         fontSize: 12,
                         fontWeight: 900,
                         color: selected
@@ -338,7 +517,7 @@ export default function PhoneApp() {
                               : "#64748b",
                       }}
                     >
-                      {selected ? "SELECTED" : unlocked ? "TAP TO USE" : `UNLOCK • ${m.cost}`}
+                      {selected ? "SELECTED" : unlocked ? "TAP TO USE" : `UNLOCK • ${m.cost} coins`}
                     </span>
                   </button>
                 );
@@ -354,17 +533,17 @@ export default function PhoneApp() {
     );
   }
 
-  // 3. Auto-Switched Game Over Remote
+  // 3. Game Over Remote
   if (gameHud.screen === "out") {
     return (
       <div
-        style={{
+        style={getShellStyle({
           ...styles.remoteScreen,
           boxShadow: flashColor ? `inset 0 0 0 6px ${flashColor}` : "none",
-        }}
+        })}
       >
         <div style={styles.outBadge}>OUT!</div>
-        <h2 style={{ fontSize: 26, fontWeight: 900 }}>{gameHud.outTitle || "GAME OVER"}</h2>
+        <h2 style={{ fontSize: 28, fontWeight: 900 }}>{gameHud.outTitle || "GAME OVER"}</h2>
         <p style={{ color: "#cbd5e1", fontSize: 14 }}>{gameHud.outMessage}</p>
 
         <div style={styles.summaryRow}>
@@ -380,7 +559,12 @@ export default function PhoneApp() {
           </div>
         </div>
 
-        <div style={styles.remoteBtnRow}>
+        <div
+          style={{
+            ...styles.remoteBtnRow,
+            flexDirection: useLandscape ? "row" : "column",
+          }}
+        >
           <button onClick={() => sendAction("restart")} style={styles.bigPlayBtn}>
             PLAY AGAIN
           </button>
@@ -392,12 +576,17 @@ export default function PhoneApp() {
     );
   }
 
-  // 4. Auto-Switched Pause Remote
+  // 4. Pause Remote
   if (gameHud.screen === "paused") {
     return (
-      <div style={styles.remoteScreen}>
+      <div style={getShellStyle(styles.remoteScreen)}>
         <h2 style={{ fontSize: 28, fontWeight: 900 }}>GAME PAUSED</h2>
-        <div style={styles.remoteBtnRow}>
+        <div
+          style={{
+            ...styles.remoteBtnRow,
+            flexDirection: useLandscape ? "row" : "column",
+          }}
+        >
           <button onClick={() => sendAction("pause")} style={styles.bigPlayBtn}>
             RESUME
           </button>
@@ -412,7 +601,7 @@ export default function PhoneApp() {
     );
   }
 
-  // 5. Driving Screen: Left BRAKE | Center Live Dashboard | Right GAS
+  // 5. Driving Screen (Adapts cleanly to Portrait OR Landscape!)
   const fuelColor =
     gameHud.fuel <= 25 ? "#ef4444" : gameHud.fuel <= 50 ? "#facc15" : "#22c55e";
   const borderGlow = flashColor
@@ -420,15 +609,145 @@ export default function PhoneApp() {
     : gameHud.fuel <= 25
       ? "inset 0 0 0 5px rgba(239, 68, 68, 0.75)"
       : "none";
+  const isBike = gameHud.selectedVehicle === "bicycle";
 
+  const brakePedal = (
+    <div
+      onPointerDown={(e) => {
+        e.currentTarget.setPointerCapture(e.pointerId);
+        updatePedal("brake", true);
+      }}
+      onPointerUp={() => updatePedal("brake", false)}
+      onPointerCancel={() => updatePedal("brake", false)}
+      style={{
+        ...styles.pedal,
+        background: brakeOn ? "#dc2626" : "#7f1d1d",
+        transform: brakeOn ? "scale(0.96)" : "scale(1)",
+      }}
+    >
+      <span style={styles.pedalText}>BRAKE</span>
+      <span style={styles.pedalSub}>Tilt Left / Reverse</span>
+    </div>
+  );
+
+  const gasPedal = (
+    <div
+      onPointerDown={(e) => {
+        e.currentTarget.setPointerCapture(e.pointerId);
+        updatePedal("gas", true);
+      }}
+      onPointerUp={() => updatePedal("gas", false)}
+      onPointerCancel={() => updatePedal("gas", false)}
+      style={{
+        ...styles.pedal,
+        background: gasOn ? "#16a34a" : "#14532d",
+        transform: gasOn ? "scale(0.96)" : "scale(1)",
+      }}
+    >
+      <span style={styles.pedalText}>{isBike ? "PEDAL" : "GAS"}</span>
+      <span style={styles.pedalSub}>Accelerate / Tilt Right</span>
+    </div>
+  );
+
+  // PORTRAIT DRIVING VIEW (Dashboard on top, 2 huge thumb pedals below)
+  if (!useLandscape) {
+    return (
+      <div
+        style={getShellStyle({
+          ...styles.controllerPage,
+          padding: 12,
+          gap: 12,
+          boxShadow: borderGlow,
+        })}
+      >
+        {/* Row 1: Room info + Mode toggle */}
+        <div style={styles.portraitHeader}>
+          <span style={{ fontSize: 13 }}>
+            Room <strong>{activeRoom}</strong>{" "}
+            <span style={{ color: "#94a3b8" }}>
+              • {pingMs !== null ? `${pingMs} ms` : "Live"}
+            </span>
+          </span>
+          {renderModeToggle()}
+        </div>
+
+        {/* Row 2: 3 Clean Action Buttons */}
+        <div style={styles.portraitActions}>
+          <button onClick={() => sendAction("open-garage")} style={styles.portraitGarageBtn}>
+            Garage
+          </button>
+          <button onClick={() => sendAction("pause")} style={styles.portraitPauseBtn}>
+            Pause
+          </button>
+          <button onClick={() => sendAction("restart")} style={styles.portraitRestartBtn}>
+            Restart
+          </button>
+        </div>
+
+        {/* Row 3: Sleek Horizontal Live Dashboard */}
+        <div style={styles.portraitDash}>
+          <div style={styles.portraitDashTop}>
+            <div style={styles.portraitStatCell}>
+              <span style={styles.dashLabel}>SPEED</span>
+              <span style={styles.portraitSpeedNum}>
+                {gameHud.speedKmh} <small style={{ fontSize: 12, color: "#94a3b8" }}>km/h</small>
+              </span>
+            </div>
+            <div style={styles.portraitStatCell}>
+              <span style={styles.dashLabel}>DISTANCE</span>
+              <span style={styles.portraitBigVal}>{gameHud.distance} m</span>
+            </div>
+            <div style={styles.portraitStatCell}>
+              <span style={styles.dashLabel}>COINS</span>
+              <span style={{ ...styles.portraitBigVal, color: "#facc15" }}>
+                {gameHud.totalCoins}
+              </span>
+            </div>
+          </div>
+
+          <div style={styles.fuelSection}>
+            <div style={styles.fuelRow}>
+              <span style={styles.dashLabel}>
+                {isBike ? "ENERGY" : "FUEL"}
+                {gameHud.fuel <= 25 ? " — LOW!" : ""}
+              </span>
+              <span style={{ fontSize: 13, fontWeight: 900, color: fuelColor }}>
+                {gameHud.fuel}%
+              </span>
+            </div>
+            <div style={styles.fuelTrack}>
+              <div
+                style={{
+                  ...styles.fuelFill,
+                  width: `${gameHud.fuel}%`,
+                  background: fuelColor,
+                }}
+              />
+            </div>
+          </div>
+        </div>
+
+        {/* Row 4: Two Massive Side-by-Side Pedals */}
+        <div style={styles.portraitPedalsRow}>
+          {brakePedal}
+          {gasPedal}
+        </div>
+      </div>
+    );
+  }
+
+  // LANDSCAPE DRIVING VIEW (Left BRAKE | Center Dashboard | Right GAS)
   return (
-    <div style={{ ...styles.controllerPage, boxShadow: borderGlow }}>
+    <div style={getShellStyle({ ...styles.controllerPage, boxShadow: borderGlow })}>
       <div style={styles.topBar}>
-        <span>Room <strong>{activeRoom}</strong></span>
+        <span>
+          Room <strong>{activeRoom}</strong>
+        </span>
         <span style={{ color: "#94a3b8" }}>
           {pingMs !== null ? `${pingMs} ms` : "Live"}
         </span>
         <div style={{ display: "flex", gap: 6 }}>
+          {renderModeToggle()}
           <button onClick={() => sendAction("open-garage")} style={styles.miniGarageBtn}>
             Garage
           </button>
@@ -442,22 +761,7 @@ export default function PhoneApp() {
       </div>
 
       <div style={styles.pedalsArea}>
-        <div
-          onPointerDown={(e) => {
-            e.currentTarget.setPointerCapture(e.pointerId);
-            updatePedal("brake", true);
-          }}
-          onPointerUp={() => updatePedal("brake", false)}
-          onPointerCancel={() => updatePedal("brake", false)}
-          style={{
-            ...styles.pedal,
-            background: brakeOn ? "#dc2626" : "#7f1d1d",
-            transform: brakeOn ? "scale(0.96)" : "scale(1)",
-          }}
-        >
-          <span style={styles.pedalText}>BRAKE</span>
-          <span style={styles.pedalSub}>Tilt Left / Reverse</span>
-        </div>
+        {brakePedal}
 
         <div style={styles.dashboard}>
           <div style={styles.speedBlock}>
@@ -467,7 +771,7 @@ export default function PhoneApp() {
 
           <div style={styles.fuelSection}>
             <div style={styles.fuelRow}>
-              <span style={styles.dashLabel}>FUEL</span>
+              <span style={styles.dashLabel}>{isBike ? "ENERGY" : "FUEL"}</span>
               <span style={{ fontSize: 12, fontWeight: 800, color: fuelColor }}>
                 {gameHud.fuel}%
               </span>
@@ -481,9 +785,7 @@ export default function PhoneApp() {
                 }}
               />
             </div>
-            {gameHud.fuel <= 25 && (
-              <span style={styles.lowFuelTag}>LOW FUEL!</span>
-            )}
+            {gameHud.fuel <= 25 && <span style={styles.lowFuelTag}>LOW!</span>}
           </div>
 
           <div style={styles.miniStats}>
@@ -500,22 +802,7 @@ export default function PhoneApp() {
           </div>
         </div>
 
-        <div
-          onPointerDown={(e) => {
-            e.currentTarget.setPointerCapture(e.pointerId);
-            updatePedal("gas", true);
-          }}
-          onPointerUp={() => updatePedal("gas", false)}
-          onPointerCancel={() => updatePedal("gas", false)}
-          style={{
-            ...styles.pedal,
-            background: gasOn ? "#16a34a" : "#14532d",
-            transform: gasOn ? "scale(0.96)" : "scale(1)",
-          }}
-        >
-          <span style={styles.pedalText}>GAS</span>
-          <span style={styles.pedalSub}>Accelerate / Tilt Right</span>
-        </div>
+        {gasPedal}
       </div>
     </div>
   );
@@ -557,8 +844,6 @@ const styles = {
     cursor: "pointer",
   },
   controllerPage: {
-    height: "100dvh",
-    width: "100vw",
     display: "flex",
     flexDirection: "column",
     padding: 10,
@@ -568,6 +853,86 @@ const styles = {
     WebkitUserSelect: "none",
     transition: "box-shadow 120ms ease",
   },
+  rotateBtn: {
+    padding: "6px 10px",
+    borderRadius: 8,
+    border: "1px solid #475569",
+    background: "#0f172a",
+    color: "#e2e8f0",
+    fontWeight: 700,
+    fontSize: 12,
+  },
+  /* Portrait Driving Styles */
+  portraitHeader: {
+    display: "flex",
+    alignItems: "center",
+    justifyContent: "space-between",
+    background: "#1e293b",
+    padding: "10px 14px",
+    borderRadius: 12,
+  },
+  portraitActions: {
+    display: "grid",
+    gridTemplateColumns: "1fr 1fr 1fr",
+    gap: 8,
+  },
+  portraitGarageBtn: {
+    padding: "11px 8px",
+    borderRadius: 10,
+    border: "none",
+    background: "#facc15",
+    color: "#0f172a",
+    fontWeight: 900,
+    fontSize: 14,
+  },
+  portraitPauseBtn: {
+    padding: "11px 8px",
+    borderRadius: 10,
+    border: "none",
+    background: "#475569",
+    color: "#f8fafc",
+    fontWeight: 800,
+    fontSize: 14,
+  },
+  portraitRestartBtn: {
+    padding: "11px 8px",
+    borderRadius: 10,
+    border: "none",
+    background: "#38bdf8",
+    color: "#0f172a",
+    fontWeight: 900,
+    fontSize: 14,
+  },
+  portraitDash: {
+    background: "#1e293b",
+    border: "1px solid #334155",
+    borderRadius: 16,
+    padding: 14,
+    display: "flex",
+    flexDirection: "column",
+    gap: 12,
+  },
+  portraitDashTop: {
+    display: "grid",
+    gridTemplateColumns: "1.2fr 1fr 1fr",
+    gap: 8,
+    textAlign: "center",
+  },
+  portraitStatCell: {
+    display: "flex",
+    flexDirection: "column",
+    alignItems: "center",
+    gap: 2,
+  },
+  portraitSpeedNum: { fontSize: 26, fontWeight: 900, color: "#f8fafc" },
+  portraitBigVal: { fontSize: 22, fontWeight: 900, color: "#f8fafc" },
+  portraitPedalsRow: {
+    flex: 1,
+    display: "flex",
+    gap: 12,
+    minHeight: 0,
+  },
+  /* Landscape Driving Styles */
   topBar: {
     display: "flex",
     alignItems: "center",
@@ -606,21 +971,22 @@ const styles = {
   },
   pedalsArea: { flex: 1, display: "flex", gap: 10, minHeight: 0 },
   pedal: {
-    flex: 1.25,
-    borderRadius: 18,
-    border: "3px solid rgba(255,255,255,0.2)",
+    flex: 1,
+    borderRadius: 20,
+    border: "3px solid rgba(255,255,255,0.22)",
     display: "flex",
     flexDirection: "column",
     alignItems: "center",
     justifyContent: "center",
-    gap: 6,
+    gap: 8,
+    padding: 8,
     touchAction: "none",
     transition: "transform 50ms ease, background 50ms ease",
   },
-  pedalText: { fontSize: 28, fontWeight: 900, letterSpacing: 2 },
-  pedalSub: { fontSize: 11, opacity: 0.85, textAlign: "center" },
+  pedalText: { fontSize: 28, fontWeight: 900, letterSpacing: 1.5 },
+  pedalSub: { fontSize: 12, opacity: 0.85, textAlign: "center" },
   dashboard: {
-    flex: 0.9,
+    flex: 0.85,
     minWidth: 135,
     background: "#1e293b",
     border: "1px solid #334155",
@@ -639,11 +1005,11 @@ const styles = {
   },
   speedNum: { fontSize: 40, fontWeight: 900, color: "#f8fafc" },
   dashLabel: { fontSize: 10, fontWeight: 800, color: "#94a3b8", letterSpacing: 1 },
-  fuelSection: { width: "100%", display: "flex", flexDirection: "column", gap: 5 },
+  fuelSection: { width: "100%", display: "flex", flexDirection: "column", gap: 6 },
   fuelRow: { display: "flex", justifyContent: "space-between", alignItems: "center" },
   fuelTrack: {
     width: "100%",
-    height: 12,
+    height: 14,
     background: "#0f172a",
     borderRadius: 999,
     overflow: "hidden",
@@ -669,15 +1035,14 @@ const styles = {
     paddingTop: 8,
   },
   miniVal: { fontSize: 15, fontWeight: 800, color: "#f8fafc" },
+  /* Remote Overlay Screens */
   remoteScreen: {
-    height: "100dvh",
-    width: "100vw",
     display: "flex",
     flexDirection: "column",
     alignItems: "center",
     justifyContent: "center",
     padding: 20,
-    gap: 10,
+    gap: 12,
     textAlign: "center",
     touchAction: "none",
     userSelect: "none",
@@ -697,78 +1062,87 @@ const styles = {
     background: "#1e293b",
     border: "1px solid #334155",
     borderRadius: 12,
-    padding: "10px 12px",
+    padding: "12px",
     display: "flex",
     flexDirection: "column",
     gap: 4,
   },
   summaryVal: { fontSize: 22, fontWeight: 900, color: "#f8fafc" },
-  remoteBtnRow: { display: "flex", gap: 10, width: "100%", maxWidth: 460 },
+  remoteBtnRow: { display: "flex", gap: 10, width: "100%", maxWidth: 420 },
   bigPlayBtn: {
     flex: 1,
-    padding: "15px 16px",
+    padding: "16px",
     borderRadius: 14,
     border: "none",
     background: "#22c55e",
     color: "#052e16",
-    fontSize: 17,
+    fontSize: 18,
     fontWeight: 900,
   },
   bigGarageBtn: {
     flex: 1,
-    padding: "15px 16px",
+    padding: "16px",
     borderRadius: 14,
     border: "none",
     background: "#facc15",
     color: "#0f172a",
-    fontSize: 17,
+    fontSize: 18,
     fontWeight: 900,
   },
   bigSecondaryBtn: {
     flex: 1,
-    padding: "15px 16px",
+    padding: "16px",
     borderRadius: 14,
     border: "none",
     background: "#38bdf8",
     color: "#0f172a",
-    fontSize: 17,
+    fontSize: 18,
     fontWeight: 900,
   },
+  /* Garage Styles */
   garagePage: {
-    height: "100dvh",
-    width: "100vw",
     display: "flex",
     flexDirection: "column",
-    padding: 10,
+    padding: 12,
     gap: 10,
     userSelect: "none",
     WebkitUserSelect: "none",
   },
-  garageTopBar: {
+  garageHeaderRow: {
     display: "flex",
     alignItems: "center",
     justifyContent: "space-between",
     background: "#1e293b",
-    padding: "8px 12px",
+    padding: "10px 14px",
     borderRadius: 12,
   },
-  tabGroup: { display: "flex", gap: 6 },
+  tabGroup: {
+    display: "grid",
+    gridTemplateColumns: "repeat(4, 1fr)",
+    gap: 6,
+  },
   tabBtn: {
-    padding: "6px 14px",
-    borderRadius: 8,
-    border: "none",
+    padding: "10px 6px",
+    borderRadius: 10,
+    border: "1px solid #334155",
     fontWeight: 800,
-    fontSize: 13,
+    fontSize: 12,
   },
   phoneCoins: {
     background: "#0f172a",
     color: "#facc15",
-    padding: "5px 10px",
+    padding: "5px 12px",
     borderRadius: 999,
     fontWeight: 900,
     fontSize: 13,
+    whiteSpace: "nowrap",
   },
-  garageBody: { flex: 1, overflowY: "auto", minHeight: 0 },
+  garageBody: { flex: 1, overflowY: "auto", minHeight: 0, paddingBottom: 4 },
+  portraitStack: {
+    display: "flex",
+    flexDirection: "column",
+    gap: 10,
+  },
   phoneGrid2: {
     display: "grid",
     gridTemplateColumns: "1fr 1fr",
@@ -785,12 +1159,12 @@ const styles = {
     background: "#1e293b",
     border: "2px solid #334155",
     borderRadius: 14,
-    padding: 10,
+    padding: 12,
     color: "#f8fafc",
     display: "flex",
     flexDirection: "column",
     justifyContent: "space-between",
-    gap: 6,
+    gap: 8,
     textAlign: "left",
   },
   phoneCardTop: {
@@ -798,13 +1172,13 @@ const styles = {
     justifyContent: "space-between",
     alignItems: "center",
     width: "100%",
-    fontSize: 14,
+    fontSize: 15,
   },
-  phoneBars: { display: "flex", gap: 4, width: "100%" },
-  phoneBar: { flex: 1, height: 6, borderRadius: 999 },
+  phoneBars: { display: "flex", gap: 5, width: "100%" },
+  phoneBar: { flex: 1, height: 7, borderRadius: 999 },
   driveFooterBtn: {
     width: "100%",
-    padding: "13px 16px",
+    padding: "14px 16px",
     borderRadius: 14,
     border: "none",
     background: "#22c55e",

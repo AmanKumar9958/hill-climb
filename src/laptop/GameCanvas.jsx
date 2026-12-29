@@ -6,6 +6,10 @@ import { createSoundEngine } from "./engine/audio";
 import {
   MAPS,
   MAP_LIST,
+  VEHICLES,
+  VEHICLE_LIST,
+  CHARACTERS,
+  CHARACTER_LIST,
   UPGRADES,
   MAX_UPGRADE_LEVEL,
   getUpgradeCost,
@@ -96,6 +100,8 @@ export default function GameCanvas({
     setGarageOpen(false);
     engineRef.current.reset({
       mapId: progressRef.current.selectedMap,
+      vehicleId: progressRef.current.selectedVehicle,
+      characterId: progressRef.current.selectedCharacter,
       upgrades: progressRef.current.upgrades,
     });
     cameraRef.current = { x: 3.5, y: 2.5, particles: [] };
@@ -138,9 +144,7 @@ export default function GameCanvas({
     if (!map) return;
 
     const curr = progressRef.current;
-    const isUnlocked = curr.unlockedMaps.includes(mapId);
-
-    if (isUnlocked) {
+    if (curr.unlockedMaps.includes(mapId)) {
       commitProgress({ ...curr, selectedMap: mapId });
       soundRef.current?.playEvent("coin");
       flashNotice(`Map selected: ${map.name}`);
@@ -152,16 +156,71 @@ export default function GameCanvas({
       return;
     }
 
-    const next = {
+    commitProgress({
       ...curr,
       totalCoins: curr.totalCoins - map.cost,
       unlockedMaps: [...curr.unlockedMaps, mapId],
       selectedMap: mapId,
-    };
-    commitProgress(next);
+    });
     soundRef.current?.playEvent("checkpoint");
     if (roomCode) socket.emit("game-event", { roomCode, type: "checkpoint" });
     flashNotice(`Unlocked ${map.name}!`);
+  };
+
+  const handleSelectVehicle = (vehicleId) => {
+    const v = VEHICLES[vehicleId];
+    if (!v) return;
+
+    const curr = progressRef.current;
+    if (curr.unlockedVehicles.includes(vehicleId)) {
+      commitProgress({ ...curr, selectedVehicle: vehicleId });
+      soundRef.current?.playEvent("coin");
+      flashNotice(`Vehicle selected: ${v.name}`);
+      return;
+    }
+
+    if (curr.totalCoins < v.cost) {
+      flashNotice(`Need ${v.cost - curr.totalCoins} more coins for ${v.name}`);
+      return;
+    }
+
+    commitProgress({
+      ...curr,
+      totalCoins: curr.totalCoins - v.cost,
+      unlockedVehicles: [...curr.unlockedVehicles, vehicleId],
+      selectedVehicle: vehicleId,
+    });
+    soundRef.current?.playEvent("checkpoint");
+    if (roomCode) socket.emit("game-event", { roomCode, type: "checkpoint" });
+    flashNotice(`Unlocked ${v.name}!`);
+  };
+
+  const handleSelectCharacter = (characterId) => {
+    const ch = CHARACTERS[characterId];
+    if (!ch) return;
+
+    const curr = progressRef.current;
+    if (curr.unlockedCharacters.includes(characterId)) {
+      commitProgress({ ...curr, selectedCharacter: characterId });
+      soundRef.current?.playEvent("coin");
+      flashNotice(`Driver selected: ${ch.name}`);
+      return;
+    }
+
+    if (curr.totalCoins < ch.cost) {
+      flashNotice(`Need ${ch.cost - curr.totalCoins} more coins for ${ch.name}`);
+      return;
+    }
+
+    commitProgress({
+      ...curr,
+      totalCoins: curr.totalCoins - ch.cost,
+      unlockedCharacters: [...curr.unlockedCharacters, characterId],
+      selectedCharacter: characterId,
+    });
+    soundRef.current?.playEvent("checkpoint");
+    if (roomCode) socket.emit("game-event", { roomCode, type: "checkpoint" });
+    flashNotice(`Unlocked ${ch.name}!`);
   };
 
   // Handle every button tapped on the Phone Controller
@@ -174,6 +233,11 @@ export default function GameCanvas({
     else if (type === "open-garage") openGarage();
     else if (type === "buy-upgrade" && payload?.key) handleBuyUpgrade(payload.key);
     else if (type === "select-map" && payload?.mapId) handleSelectMap(payload.mapId);
+    else if (type === "select-vehicle" && payload?.vehicleId) {
+      handleSelectVehicle(payload.vehicleId);
+    } else if (type === "select-character" && payload?.characterId) {
+      handleSelectCharacter(payload.characterId);
+    }
   }, [phoneAction]);
 
   // Keyboard shortcuts on laptop
@@ -215,6 +279,8 @@ export default function GameCanvas({
     const engine = createGameEngine(
       {
         mapId: progressRef.current.selectedMap,
+        vehicleId: progressRef.current.selectedVehicle,
+        characterId: progressRef.current.selectedCharacter,
         upgrades: progressRef.current.upgrades,
       },
       (earnedAmount) => {
@@ -267,10 +333,11 @@ export default function GameCanvas({
         }
       }
 
+      // Silence car engine hum when riding the bicycle
       sound.updateEngine(
         state.speedKmh,
         mergedControls.gas,
-        isFrozen || state.isOut || state.fuel <= 0
+        isFrozen || state.isOut || state.fuel <= 0 || state.vehicleId === "bicycle"
       );
 
       renderGame(ctx, canvas.width, canvas.height, state, cameraRef.current, mergedControls);
@@ -322,6 +389,10 @@ export default function GameCanvas({
               upgrades: currProg.upgrades,
               unlockedMaps: currProg.unlockedMaps,
               selectedMap: currProg.selectedMap,
+              unlockedVehicles: currProg.unlockedVehicles,
+              selectedVehicle: currProg.selectedVehicle,
+              unlockedCharacters: currProg.unlockedCharacters,
+              selectedCharacter: currProg.selectedCharacter,
             },
           });
         }
@@ -342,6 +413,8 @@ export default function GameCanvas({
   const fuelColor =
     hud.fuel <= 25 ? "#ef4444" : hud.fuel <= 50 ? "#facc15" : "#22c55e";
   const currentMapObj = MAPS[progress.selectedMap] || MAPS.countryside;
+  const currentVehicleObj = VEHICLES[progress.selectedVehicle] || VEHICLES.jeep;
+  const currentCharObj = CHARACTERS[progress.selectedCharacter] || CHARACTERS.racer;
 
   return (
     <div style={styles.wrapper}>
@@ -351,7 +424,9 @@ export default function GameCanvas({
       <div style={styles.hudLeft}>
         <div style={styles.fuelBox}>
           <div style={styles.fuelHeader}>
-            <span style={styles.statLabel}>FUEL ({hud.fuel}%)</span>
+            <span style={styles.statLabel}>
+              {progress.selectedVehicle === "bicycle" ? "ENERGY" : "FUEL"} ({hud.fuel}%)
+            </span>
             <span style={styles.fuelNext}>Next Can: {hud.nextFuelDist}m</span>
           </div>
           <div style={styles.fuelTrack}>
@@ -389,7 +464,7 @@ export default function GameCanvas({
       {!hud.isOut && !isPaused && !garageOpen && hud.fuel <= 25 && (
         <div style={styles.lowFuelBanner}>
           {hud.fuel === 0
-            ? "OUT OF GAS! COAST TO FUEL CAN!"
+            ? "EMPTY! COAST TO THE NEXT CAN!"
             : `LOW FUEL! Next can in ${hud.nextFuelDist}m`}
         </div>
       )}
@@ -441,7 +516,7 @@ export default function GameCanvas({
               Resume Driving
             </button>
             <button onClick={openGarage} style={styles.secondaryBtn}>
-              Open Garage & Maps
+              Open Garage & Shop
             </button>
           </div>
         </div>
@@ -493,15 +568,15 @@ export default function GameCanvas({
         </div>
       )}
 
-      {/* GARAGE & MAPS OVERLAY */}
+      {/* GARAGE: VEHICLES, CHARACTERS, UPGRADES & MAPS */}
       {garageOpen && (
         <div style={styles.outOverlay}>
           <div style={styles.garageModal}>
             <div style={styles.garageHeader}>
               <div>
-                <h2 style={{ fontSize: 28, fontWeight: 900 }}>GARAGE & MAPS</h2>
-                <p style={{ color: "#94a3b8", fontSize: 14 }}>
-                  Tap upgrades & maps on your phone or right here
+                <h2 style={{ fontSize: 26, fontWeight: 900 }}>GARAGE & SHOP</h2>
+                <p style={{ color: "#94a3b8", fontSize: 13 }}>
+                  Pick vehicle, driver, upgrades & map from your phone or here
                 </p>
               </div>
               <div style={styles.coinPill}>Coins: {progress.totalCoins}</div>
@@ -509,8 +584,111 @@ export default function GameCanvas({
 
             {garageNotice && <div style={styles.noticeBar}>{garageNotice}</div>}
 
-            {/* 4 Car Upgrades */}
-            <h3 style={styles.sectionHeading}>CAR UPGRADES</h3>
+            {/* VEHICLES & CHARACTERS SIDE BY SIDE */}
+            <div style={styles.splitRow}>
+              {/* Vehicles */}
+              <div style={styles.splitCol}>
+                <h3 style={styles.sectionHeading}>SELECT VEHICLE</h3>
+                <div style={styles.twoColGrid}>
+                  {VEHICLE_LIST.map((v) => {
+                    const unlocked = progress.unlockedVehicles.includes(v.id);
+                    const selected = progress.selectedVehicle === v.id;
+                    const canBuy = !unlocked && progress.totalCoins >= v.cost;
+
+                    return (
+                      <div
+                        key={v.id}
+                        onClick={() => handleSelectVehicle(v.id)}
+                        style={{
+                          ...styles.choiceCard,
+                          borderColor: selected ? "#22c55e" : "#334155",
+                          background: selected ? "#14532d" : "#0f172a",
+                        }}
+                      >
+                        <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                          <span
+                            style={{
+                              ...styles.colorDot,
+                              background: v.accentColor,
+                            }}
+                          />
+                          <strong style={{ fontSize: 15 }}>{v.name}</strong>
+                        </div>
+                        <p style={{ fontSize: 12, color: "#cbd5e1" }}>{v.description}</p>
+                        <div
+                          style={{
+                            ...styles.mapBadge,
+                            background: selected
+                              ? "#22c55e"
+                              : unlocked
+                                ? "#38bdf8"
+                                : canBuy
+                                  ? "#facc15"
+                                  : "#334155",
+                            color: !unlocked && !canBuy ? "#94a3b8" : "#0f172a",
+                          }}
+                        >
+                          {selected ? "SELECTED" : unlocked ? "SELECT" : `UNLOCK (${v.cost})`}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Characters */}
+              <div style={styles.splitCol}>
+                <h3 style={styles.sectionHeading}>SELECT DRIVER</h3>
+                <div style={styles.twoColGrid}>
+                  {CHARACTER_LIST.map((ch) => {
+                    const unlocked = progress.unlockedCharacters.includes(ch.id);
+                    const selected = progress.selectedCharacter === ch.id;
+                    const canBuy = !unlocked && progress.totalCoins >= ch.cost;
+
+                    return (
+                      <div
+                        key={ch.id}
+                        onClick={() => handleSelectCharacter(ch.id)}
+                        style={{
+                          ...styles.choiceCard,
+                          borderColor: selected ? "#22c55e" : "#334155",
+                          background: selected ? "#14532d" : "#0f172a",
+                        }}
+                      >
+                        <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                          <span
+                            style={{
+                              ...styles.colorDot,
+                              background: ch.previewColor,
+                            }}
+                          />
+                          <strong style={{ fontSize: 15 }}>{ch.name}</strong>
+                        </div>
+                        <p style={{ fontSize: 12, color: "#cbd5e1" }}>{ch.description}</p>
+                        <div
+                          style={{
+                            ...styles.mapBadge,
+                            background: selected
+                              ? "#22c55e"
+                              : unlocked
+                                ? "#38bdf8"
+                                : canBuy
+                                  ? "#facc15"
+                                  : "#334155",
+                            color: !unlocked && !canBuy ? "#94a3b8" : "#0f172a",
+                          }}
+                        >
+                          {selected ? "SELECTED" : unlocked ? "SELECT" : `UNLOCK (${ch.cost})`}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            </div>
+
+            {/* 4 Upgrades */}
+            <h3 style={styles.sectionHeading}>UPGRADES</h3>
             <div style={styles.upgradeGrid}>
               {UPGRADES.map((u) => {
                 const lvl = progress.upgrades[u.key] || 1;
@@ -526,8 +704,6 @@ export default function GameCanvas({
                       </span>
                     </div>
                     <p style={styles.upgradeDesc}>{u.desc}</p>
-
-                    {/* Level Bars */}
                     <div style={styles.barsRow}>
                       {[1, 2, 3, 4, 5].map((n) => (
                         <div
@@ -539,7 +715,6 @@ export default function GameCanvas({
                         />
                       ))}
                     </div>
-
                     <button
                       onClick={() => handleBuyUpgrade(u.key)}
                       disabled={cost === null}
@@ -585,7 +760,7 @@ export default function GameCanvas({
                         background: `linear-gradient(180deg, ${m.skyTop}, ${m.surfaceColor})`,
                       }}
                     />
-                    <strong style={{ fontSize: 16 }}>{m.name}</strong>
+                    <strong style={{ fontSize: 15 }}>{m.name}</strong>
                     <p style={{ fontSize: 12, color: "#cbd5e1" }}>{m.description}</p>
                     <div
                       style={{
@@ -600,11 +775,7 @@ export default function GameCanvas({
                         color: !unlocked && !canBuy ? "#94a3b8" : "#0f172a",
                       }}
                     >
-                      {selected
-                        ? "SELECTED"
-                        : unlocked
-                          ? "SELECT"
-                          : `UNLOCK (${m.cost})`}
+                      {selected ? "SELECTED" : unlocked ? "SELECT" : `UNLOCK (${m.cost})`}
                     </div>
                   </div>
                 );
@@ -612,7 +783,7 @@ export default function GameCanvas({
             </div>
 
             <button onClick={startFreshRun} style={styles.driveNowBtn}>
-              DRIVE NOW ({currentMapObj.name})
+              DRIVE NOW ({currentCharObj.name} • {currentVehicleObj.name} • {currentMapObj.name})
             </button>
           </div>
         </div>
@@ -747,7 +918,7 @@ const styles = {
     display: "flex",
     alignItems: "center",
     justifyContent: "center",
-    padding: 20,
+    padding: 18,
     zIndex: 40,
   },
   outCard: {
@@ -819,14 +990,14 @@ const styles = {
     background: "#1e293b",
     border: "2px solid #475569",
     borderRadius: 22,
-    padding: 24,
+    padding: 22,
     width: "100%",
-    maxWidth: 780,
-    maxHeight: "92vh",
+    maxWidth: 880,
+    maxHeight: "94vh",
     overflowY: "auto",
     display: "flex",
     flexDirection: "column",
-    gap: 14,
+    gap: 12,
   },
   garageHeader: {
     display: "flex",
@@ -853,81 +1024,101 @@ const styles = {
     fontWeight: 700,
     textAlign: "center",
   },
-  sectionHeading: {
-    fontSize: 12,
-    fontWeight: 800,
-    color: "#94a3b8",
-    letterSpacing: 1.4,
-    marginTop: 4,
-  },
-  upgradeGrid: {
+  splitRow: {
     display: "grid",
-    gridTemplateColumns: "repeat(2, 1fr)",
-    gap: 12,
+    gridTemplateColumns: "1fr 1fr",
+    gap: 14,
   },
-  upgradeCard: {
-    background: "#0f172a",
-    border: "1px solid #334155",
-    borderRadius: 14,
-    padding: 14,
-    display: "flex",
-    flexDirection: "column",
-    gap: 8,
-  },
-  upgradeTop: {
-    display: "flex",
-    justifyContent: "space-between",
-    alignItems: "center",
-    fontSize: 16,
-  },
-  lvlTag: { fontSize: 12, color: "#86efac", fontWeight: 800 },
-  upgradeDesc: { fontSize: 12, color: "#94a3b8" },
-  barsRow: { display: "flex", gap: 5 },
-  lvlBar: { flex: 1, height: 7, borderRadius: 999 },
-  buyBtn: {
-    marginTop: 4,
-    padding: "9px 12px",
-    borderRadius: 10,
-    border: "none",
-    fontWeight: 800,
-    fontSize: 13,
-    cursor: "pointer",
-  },
-  mapGrid: {
-    display: "grid",
-    gridTemplateColumns: "repeat(3, 1fr)",
-    gap: 12,
-  },
-  mapCard: {
+  splitCol: { display: "flex", flexDirection: "column", gap: 8 },
+  twoColGrid: { display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 },
+  choiceCard: {
     border: "2px solid",
     borderRadius: 14,
     padding: 12,
     display: "flex",
     flexDirection: "column",
-    gap: 8,
+    gap: 6,
     cursor: "pointer",
   },
-  mapPreview: {
-    height: 46,
-    borderRadius: 8,
+  colorDot: {
+    width: 12,
+    height: 12,
+    borderRadius: "50%",
+    display: "inline-block",
+    flexShrink: 0,
   },
+  sectionHeading: {
+    fontSize: 12,
+    fontWeight: 800,
+    color: "#94a3b8",
+    letterSpacing: 1.4,
+    marginTop: 2,
+  },
+  upgradeGrid: {
+    display: "grid",
+    gridTemplateColumns: "repeat(4, 1fr)",
+    gap: 10,
+  },
+  upgradeCard: {
+    background: "#0f172a",
+    border: "1px solid #334155",
+    borderRadius: 14,
+    padding: 12,
+    display: "flex",
+    flexDirection: "column",
+    gap: 7,
+  },
+  upgradeTop: {
+    display: "flex",
+    justifyContent: "space-between",
+    alignItems: "center",
+    fontSize: 14,
+  },
+  lvlTag: { fontSize: 11, color: "#86efac", fontWeight: 800 },
+  upgradeDesc: { fontSize: 11, color: "#94a3b8" },
+  barsRow: { display: "flex", gap: 4 },
+  lvlBar: { flex: 1, height: 6, borderRadius: 999 },
+  buyBtn: {
+    marginTop: "auto",
+    padding: "8px 10px",
+    borderRadius: 10,
+    border: "none",
+    fontWeight: 800,
+    fontSize: 12,
+    cursor: "pointer",
+  },
+  mapGrid: {
+    display: "grid",
+    gridTemplateColumns: "repeat(3, 1fr)",
+    gap: 10,
+  },
+  mapCard: {
+    border: "2px solid",
+    borderRadius: 14,
+    padding: 10,
+    display: "flex",
+    flexDirection: "column",
+    gap: 6,
+    cursor: "pointer",
+  },
+  mapPreview: { height: 36, borderRadius: 8 },
   mapBadge: {
     marginTop: "auto",
     textAlign: "center",
-    padding: "7px 10px",
+    padding: "6px 8px",
     borderRadius: 8,
-    fontSize: 12,
+    fontSize: 11,
     fontWeight: 900,
   },
   driveNowBtn: {
-    marginTop: 6,
+    marginTop: 4,
     width: "100%",
-    padding: "14px 20px",
+    padding: "13px 20px",
     borderRadius: 14,
     border: "none",
     background: "#22c55e",
     color: "#052e16",
-    fontSize: 19,
+    fontSize: 17,
     fontWeight: 900,
     cursor: "pointer",
   },

@@ -22,12 +22,11 @@ export function renderGame(ctx, width, height, state, camera, controls = {}) {
   ctx.fillStyle = sky;
   ctx.fillRect(0, 0, width, height);
 
-  // 2. Sky Details (Stars & Earth on Moon, Sun on Desert, Clouds on Countryside/Desert)
+  // 2. Sky Details (Stars & Earth on Moon, Sun/Clouds on Countryside & Desert)
   if (map.id === "moon") {
     ctx.fillStyle = "rgba(255, 255, 255, 0.85)";
     for (let i = 0; i < 45; i++) {
-      const sx =
-        (((i * 97 - camera.x * 3) % width) + width) % width;
+      const sx = (((i * 97 - camera.x * 3) % width) + width) % width;
       const sy = ((i * 53) % Math.max(120, height * 0.55)) + 16;
       const r = i % 3 === 0 ? 2 : 1.2;
       ctx.beginPath();
@@ -35,7 +34,6 @@ export function renderGame(ctx, width, height, state, camera, controls = {}) {
       ctx.fill();
     }
 
-    // Blue Earth floating in the Moon sky
     const ex = width * 0.78;
     const ey = 110;
     ctx.fillStyle = "#2563eb";
@@ -62,7 +60,7 @@ export function renderGame(ctx, width, height, state, camera, controls = {}) {
     for (let i = -1; i < 8; i++) {
       const cx =
         (((i * 260 - camera.x * 10) % (width + 320)) + (width + 320)) %
-          (width + 320) -
+        (width + 320) -
         160;
       const cy = 75 + (i % 3) * 42;
       ctx.beginPath();
@@ -220,83 +218,49 @@ export function renderGame(ctx, width, height, state, camera, controls = {}) {
     ctx.fillText("FUEL", sx, sy + 4);
   }
 
-  // 8. Suspension Coil Springs & Shock Struts
+  // 8. Vehicle & Character
   const carSX = toScreenX(state.chassis.x);
   const carSY = toScreenY(state.chassis.y);
   const rearSX = toScreenX(state.rearWheel.x);
   const rearSY = toScreenY(state.rearWheel.y);
   const frontSX = toScreenX(state.frontWheel.x);
   const frontSY = toScreenY(state.frontWheel.y);
-  const rearMountSX = toScreenX(state.rearMount.x);
-  const rearMountSY = toScreenY(state.rearMount.y);
-  const frontMountSX = toScreenX(state.frontMount.x);
-  const frontMountSY = toScreenY(state.frontMount.y);
+  const isDriverDown = state.isOut && state.outTitle === "DRIVER DOWN";
 
-  ctx.strokeStyle = "#475569";
-  ctx.lineWidth = 5;
-  ctx.beginPath();
-  ctx.moveTo(carSX, carSY + 6);
-  ctx.lineTo(rearSX, rearSY);
-  ctx.moveTo(carSX, carSY + 6);
-  ctx.lineTo(frontSX, frontSY);
-  ctx.stroke();
+  if (state.vehicleId === "bicycle") {
+    drawBicycleVehicle(ctx, {
+      carSX,
+      carSY,
+      rearSX,
+      rearSY,
+      frontSX,
+      frontSY,
+      state,
+      isDriverDown,
+    });
+  } else {
+    const rearMountSX = toScreenX(state.rearMount.x);
+    const rearMountSY = toScreenY(state.rearMount.y);
+    const frontMountSX = toScreenX(state.frontMount.x);
+    const frontMountSY = toScreenY(state.frontMount.y);
 
-  drawCoilSpring(ctx, rearMountSX, rearMountSY, rearSX, rearSY);
-  drawCoilSpring(ctx, frontMountSX, frontMountSY, frontSX, frontSY);
-
-  // 9. Jeep Body & Driver
-  ctx.save();
-  ctx.translate(carSX, carSY);
-  ctx.rotate(-state.chassis.angle);
-
-  ctx.fillStyle = "#1d4ed8";
-  ctx.fillRect(-0.55 * SCALE, -0.95 * SCALE, 0.48 * SCALE, 0.55 * SCALE);
-  ctx.fillStyle = "#fde68a";
-  ctx.beginPath();
-  ctx.arc(-0.3 * SCALE, -1.18 * SCALE, 0.27 * SCALE, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.fillStyle = "#ef4444";
-  ctx.beginPath();
-  ctx.arc(-0.3 * SCALE, -1.22 * SCALE, 0.28 * SCALE, Math.PI, Math.PI * 2);
-  ctx.fill();
-
-  if (state.isOut && state.outTitle === "DRIVER DOWN") {
-    ctx.strokeStyle = "#ef4444";
-    ctx.lineWidth = 4;
-    ctx.beginPath();
-    ctx.arc(-0.3 * SCALE, -1.18 * SCALE, 0.44 * SCALE, 0, Math.PI * 2);
-    ctx.stroke();
+    drawJeepVehicle(ctx, {
+      carSX,
+      carSY,
+      rearSX,
+      rearSY,
+      frontSX,
+      frontSY,
+      rearMountSX,
+      rearMountSY,
+      frontMountSX,
+      frontMountSY,
+      state,
+      isDriverDown,
+    });
   }
 
-  ctx.strokeStyle = "#1e293b";
-  ctx.lineWidth = 5;
-  ctx.beginPath();
-  ctx.moveTo(-1.1 * SCALE, -0.35 * SCALE);
-  ctx.lineTo(-0.85 * SCALE, -1.0 * SCALE);
-  ctx.lineTo(0.45 * SCALE, -1.0 * SCALE);
-  ctx.lineTo(0.8 * SCALE, -0.35 * SCALE);
-  ctx.stroke();
-
-  ctx.fillStyle = "#dc2626";
-  ctx.strokeStyle = "#7f1d1d";
-  ctx.lineWidth = 3;
-  ctx.beginPath();
-  ctx.roundRect(-1.85 * SCALE, -0.42 * SCALE, 3.7 * SCALE, 0.84 * SCALE, 10);
-  ctx.fill();
-  ctx.stroke();
-
-  ctx.fillStyle = "#facc15";
-  ctx.fillRect(-1.6 * SCALE, -0.05 * SCALE, 3.2 * SCALE, 0.14 * SCALE);
-  ctx.fillStyle = "#fef08a";
-  ctx.fillRect(1.65 * SCALE, -0.25 * SCALE, 0.2 * SCALE, 0.25 * SCALE);
-
-  ctx.restore();
-
-  // 10. Wheels
-  drawWheel(ctx, rearSX, rearSY, state.rearWheel.radius * SCALE, state.rearWheel.angle);
-  drawWheel(ctx, frontSX, frontSY, state.frontWheel.radius * SCALE, state.frontWheel.angle);
-
-  // 10b. Map-Themed Dirt / Sand / Moon Dust & Exhaust Puffs
+  // 9. Dirt / Sand / Moon Dust & Exhaust Puffs
   if (!camera.particles) camera.particles = [];
 
   if (!state.isOut && controls.gas && state.fuel > 0) {
@@ -314,6 +278,7 @@ export function renderGame(ctx, width, height, state, camera, controls = {}) {
         gravity: map.id === "moon" ? 3 : 9,
       });
     }
+    // Exhaust smoke only for Jeep (bicycles have no tailpipe!)
     if (state.exhaustPos && Math.random() < 0.4) {
       camera.particles.push({
         x: state.exhaustPos.x,
@@ -346,7 +311,7 @@ export function renderGame(ctx, width, height, state, camera, controls = {}) {
   }
   camera.particles = camera.particles.filter((pt) => pt.life > 0);
 
-  // 11. Floating Bonus Popups
+  // 10. Floating Bonus Popups
   for (const p of state.popups) {
     const alpha = Math.max(0, Math.min(1, p.life / p.maxLife));
     const px = toScreenX(p.x);
@@ -365,7 +330,297 @@ export function renderGame(ctx, width, height, state, camera, controls = {}) {
   }
 }
 
-function drawWheel(ctx, sx, sy, radiusPx, angle) {
+/* ==================== JEEP DRAWING ==================== */
+function drawJeepVehicle(ctx, info) {
+  const {
+    carSX,
+    carSY,
+    rearSX,
+    rearSY,
+    frontSX,
+    frontSY,
+    rearMountSX,
+    rearMountSY,
+    frontMountSX,
+    frontMountSY,
+    state,
+    isDriverDown,
+  } = info;
+
+  // Control arms
+  ctx.strokeStyle = "#475569";
+  ctx.lineWidth = 5;
+  ctx.beginPath();
+  ctx.moveTo(carSX, carSY + 6);
+  ctx.lineTo(rearSX, rearSY);
+  ctx.moveTo(carSX, carSY + 6);
+  ctx.lineTo(frontSX, frontSY);
+  ctx.stroke();
+
+  // Tall yellow coil springs
+  drawCoilSpring(ctx, rearMountSX, rearMountSY, rearSX, rearSY);
+  drawCoilSpring(ctx, frontMountSX, frontMountSY, frontSX, frontSY);
+
+  ctx.save();
+  ctx.translate(carSX, carSY);
+  ctx.rotate(-state.chassis.angle);
+
+  // Driver seated inside jeep (matches physics headOffset -0.3, 1.18)
+  drawCharacter(ctx, state.characterId, -0.3 * SCALE, -1.18 * SCALE, isDriverDown, false);
+
+  // Roll cage bar
+  ctx.strokeStyle = "#1e293b";
+  ctx.lineWidth = 5;
+  ctx.beginPath();
+  ctx.moveTo(-1.1 * SCALE, -0.35 * SCALE);
+  ctx.lineTo(-0.85 * SCALE, -1.0 * SCALE);
+  ctx.lineTo(0.45 * SCALE, -1.0 * SCALE);
+  ctx.lineTo(0.8 * SCALE, -0.35 * SCALE);
+  ctx.stroke();
+
+  // Red jeep body
+  ctx.fillStyle = "#dc2626";
+  ctx.strokeStyle = "#7f1d1d";
+  ctx.lineWidth = 3;
+  ctx.beginPath();
+  ctx.roundRect(-1.85 * SCALE, -0.42 * SCALE, 3.7 * SCALE, 0.84 * SCALE, 10);
+  ctx.fill();
+  ctx.stroke();
+
+  // Stripe + headlight
+  ctx.fillStyle = "#facc15";
+  ctx.fillRect(-1.6 * SCALE, -0.05 * SCALE, 3.2 * SCALE, 0.14 * SCALE);
+  ctx.fillStyle = "#fef08a";
+  ctx.fillRect(1.65 * SCALE, -0.25 * SCALE, 0.2 * SCALE, 0.25 * SCALE);
+
+  ctx.restore();
+
+  drawJeepWheel(ctx, rearSX, rearSY, state.rearWheel.radius * SCALE, state.rearWheel.angle);
+  drawJeepWheel(ctx, frontSX, frontSY, state.frontWheel.radius * SCALE, state.frontWheel.angle);
+}
+
+/* ==================== BICYCLE DRAWING ==================== */
+function drawBicycleVehicle(ctx, info) {
+  const { carSX, carSY, rearSX, rearSY, frontSX, frontSY, state, isDriverDown } = info;
+
+  // Draw thin spoked bicycle wheels first so the frame sits cleanly over the axles
+  drawBikeWheel(ctx, rearSX, rearSY, state.rearWheel.radius * SCALE, state.rearWheel.angle);
+  drawBikeWheel(ctx, frontSX, frontSY, state.frontWheel.radius * SCALE, state.frontWheel.angle);
+
+  // Helper: convert local bike coordinates to world screen points
+  const cos = Math.cos(-state.chassis.angle);
+  const sin = Math.sin(-state.chassis.angle);
+  const pt = (lx, ly) => ({
+    x: carSX + (lx * cos - ly * sin) * SCALE,
+    y: carSY + (lx * sin + ly * cos) * SCALE,
+  });
+
+  const crank = pt(-0.08, 0.42);     // Bottom bracket (pedals)
+  const seatTop = pt(-0.34, -0.32);  // Saddle post top
+  const headTube = pt(0.62, -0.34);  // Front steering tube
+  const handleBar = pt(0.55, -0.62); // Handlebars
+
+  // Chain (rear hub to crank)
+  ctx.strokeStyle = "#334155";
+  ctx.lineWidth = 3;
+  ctx.beginPath();
+  ctx.moveTo(rearSX, rearSY);
+  ctx.lineTo(crank.x, crank.y);
+  ctx.stroke();
+
+  // Front fork (headTube to front axle)
+  ctx.strokeStyle = "#0f172a";
+  ctx.lineWidth = 6;
+  ctx.lineCap = "round";
+  ctx.beginPath();
+  ctx.moveTo(frontSX, frontSY);
+  ctx.lineTo(headTube.x, headTube.y);
+  ctx.lineTo(handleBar.x, handleBar.y);
+  ctx.stroke();
+
+  // Main sporty cyan diamond frame
+  ctx.strokeStyle = "#06b6d4";
+  ctx.lineWidth = 6;
+  ctx.lineJoin = "round";
+  ctx.beginPath();
+  // Rear triangle
+  ctx.moveTo(rearSX, rearSY);
+  ctx.lineTo(seatTop.x, seatTop.y);
+  ctx.lineTo(crank.x, crank.y);
+  ctx.lineTo(rearSX, rearSY);
+  // Front triangle
+  ctx.moveTo(seatTop.x, seatTop.y);
+  ctx.lineTo(headTube.x, headTube.y);
+  ctx.lineTo(crank.x, crank.y);
+  ctx.stroke();
+
+  // Seat & Handlebar grips + Character in local bike space
+  ctx.save();
+  ctx.translate(carSX, carSY);
+  ctx.rotate(-state.chassis.angle);
+
+  // Saddle
+  ctx.fillStyle = "#0f172a";
+  ctx.beginPath();
+  ctx.roundRect(-0.56 * SCALE, -0.46 * SCALE, 0.44 * SCALE, 0.14 * SCALE, 4);
+  ctx.fill();
+
+  // Handlebar grip
+  ctx.strokeStyle = "#facc15";
+  ctx.lineWidth = 5;
+  ctx.beginPath();
+  ctx.moveTo(0.45 * SCALE, -0.62 * SCALE);
+  ctx.lineTo(0.68 * SCALE, -0.66 * SCALE);
+  ctx.stroke();
+
+  // Spinning pedal crank + leg animation
+  const pedalAngle = -state.rearWheel.angle * 0.65;
+  const pedalX = -0.08 * SCALE + Math.cos(pedalAngle) * 11;
+  const pedalY = 0.42 * SCALE + Math.sin(pedalAngle) * 11;
+
+  // Rider leg reaching down to the spinning pedal
+  ctx.strokeStyle = state.characterId === "santa" ? "#b91c1c" : "#1e3a8a";
+  ctx.lineWidth = 8;
+  ctx.lineCap = "round";
+  ctx.beginPath();
+  ctx.moveTo(-0.24 * SCALE, -0.45 * SCALE);
+  ctx.lineTo(pedalX, pedalY);
+  ctx.stroke();
+
+  // Rider arm reaching forward to handlebars
+  ctx.strokeStyle = state.characterId === "santa" ? "#dc2626" : "#1d4ed8";
+  ctx.lineWidth = 7;
+  ctx.beginPath();
+  ctx.moveTo(-0.12 * SCALE, -0.86 * SCALE);
+  ctx.lineTo(0.55 * SCALE, -0.63 * SCALE);
+  ctx.stroke();
+
+  // Character seated on bicycle (matches physics headOffset -0.12, 1.28)
+  drawCharacter(ctx, state.characterId, -0.12 * SCALE, -1.28 * SCALE, isDriverDown, true);
+
+  // Crank gear & spinning pedal bar
+  ctx.fillStyle = "#e2e8f0";
+  ctx.strokeStyle = "#1e293b";
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.arc(-0.08 * SCALE, 0.42 * SCALE, 8, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.stroke();
+
+  ctx.strokeStyle = "#0f172a";
+  ctx.lineWidth = 3.5;
+  ctx.beginPath();
+  ctx.moveTo(-0.08 * SCALE, 0.42 * SCALE);
+  ctx.lineTo(pedalX, pedalY);
+  ctx.stroke();
+
+  ctx.restore();
+}
+
+/* ==================== CHARACTER DRAWING (RACER & SANTA) ==================== */
+function drawCharacter(ctx, characterId, headX, headY, isDriverDown, isBike) {
+  const torsoTop = headY + 0.24 * SCALE;
+  const torsoH = isBike ? 0.56 * SCALE : 0.54 * SCALE;
+
+  if (characterId === "santa") {
+    // Red Santa Coat
+    ctx.fillStyle = "#dc2626";
+    ctx.beginPath();
+    ctx.roundRect(headX - 0.27 * SCALE, torsoTop, 0.54 * SCALE, torsoH, 6);
+    ctx.fill();
+
+    // White fur vertical coat trim
+    ctx.fillStyle = "#f8fafc";
+    ctx.fillRect(headX + 0.04 * SCALE, torsoTop, 0.1 * SCALE, torsoH);
+
+    // Black belt + gold buckle
+    ctx.fillStyle = "#0f172a";
+    ctx.fillRect(headX - 0.27 * SCALE, torsoTop + torsoH * 0.58, 0.54 * SCALE, 0.11 * SCALE);
+    ctx.fillStyle = "#facc15";
+    ctx.fillRect(headX + 0.02 * SCALE, torsoTop + torsoH * 0.56, 0.14 * SCALE, 0.15 * SCALE);
+
+    // Face
+    ctx.fillStyle = "#fde68a";
+    ctx.beginPath();
+    ctx.arc(headX, headY, 0.27 * SCALE, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Rosy cheek & eye
+    ctx.fillStyle = "#fb7185";
+    ctx.beginPath();
+    ctx.arc(headX + 0.14 * SCALE, headY + 0.02 * SCALE, 0.05 * SCALE, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = "#0f172a";
+    ctx.beginPath();
+    ctx.arc(headX + 0.12 * SCALE, headY - 0.06 * SCALE, 0.035 * SCALE, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Fluffy White Beard
+    ctx.fillStyle = "#ffffff";
+    ctx.beginPath();
+    ctx.arc(headX + 0.08 * SCALE, headY + 0.16 * SCALE, 0.19 * SCALE, 0, Math.PI * 2);
+    ctx.arc(headX + 0.22 * SCALE, headY + 0.14 * SCALE, 0.13 * SCALE, 0, Math.PI * 2);
+    ctx.arc(headX - 0.04 * SCALE, headY + 0.15 * SCALE, 0.14 * SCALE, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Red Santa Hat (swept back)
+    ctx.fillStyle = "#dc2626";
+    ctx.beginPath();
+    ctx.moveTo(headX - 0.26 * SCALE, headY - 0.14 * SCALE);
+    ctx.quadraticCurveTo(
+      headX - 0.1 * SCALE,
+      headY - 0.56 * SCALE,
+      headX - 0.48 * SCALE,
+      headY - 0.34 * SCALE
+    );
+    ctx.lineTo(headX + 0.26 * SCALE, headY - 0.14 * SCALE);
+    ctx.closePath();
+    ctx.fill();
+
+    // White fur hat brim
+    ctx.fillStyle = "#ffffff";
+    ctx.beginPath();
+    ctx.roundRect(headX - 0.3 * SCALE, headY - 0.22 * SCALE, 0.6 * SCALE, 0.12 * SCALE, 6);
+    ctx.fill();
+
+    // White Pom-Pom at tip of Santa hat
+    ctx.beginPath();
+    ctx.arc(headX - 0.48 * SCALE, headY - 0.32 * SCALE, 0.1 * SCALE, 0, Math.PI * 2);
+    ctx.fill();
+  } else {
+    // Classic Racer: Blue racing suit + red helmet
+    ctx.fillStyle = "#1d4ed8";
+    ctx.beginPath();
+    ctx.roundRect(headX - 0.24 * SCALE, torsoTop, 0.48 * SCALE, torsoH, 5);
+    ctx.fill();
+
+    ctx.fillStyle = "#fde68a";
+    ctx.beginPath();
+    ctx.arc(headX, headY, 0.27 * SCALE, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.fillStyle = "#ef4444";
+    ctx.beginPath();
+    ctx.arc(headX, headY - 0.04 * SCALE, 0.28 * SCALE, Math.PI, Math.PI * 2);
+    ctx.fill();
+
+    // Goggle visor
+    ctx.fillStyle = "#e0f2fe";
+    ctx.fillRect(headX + 0.06 * SCALE, headY - 0.11 * SCALE, 0.2 * SCALE, 0.1 * SCALE);
+  }
+
+  // Red impact halo if Driver Down happened
+  if (isDriverDown) {
+    ctx.strokeStyle = "#ef4444";
+    ctx.lineWidth = 4;
+    ctx.beginPath();
+    ctx.arc(headX, headY, 0.44 * SCALE, 0, Math.PI * 2);
+    ctx.stroke();
+  }
+}
+
+/* ==================== WHEELS & SPRINGS ==================== */
+function drawJeepWheel(ctx, sx, sy, radiusPx, angle) {
   ctx.save();
   ctx.translate(sx, sy);
   ctx.rotate(-angle);
@@ -393,6 +648,45 @@ function drawWheel(ctx, sx, sy, radiusPx, angle) {
   ctx.fillStyle = "#dc2626";
   ctx.beginPath();
   ctx.arc(0, 0, radiusPx * 0.18, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.restore();
+}
+
+function drawBikeWheel(ctx, sx, sy, radiusPx, angle) {
+  ctx.save();
+  ctx.translate(sx, sy);
+  ctx.rotate(-angle);
+
+  // Outer rubber tire ring
+  ctx.strokeStyle = "#1e293b";
+  ctx.lineWidth = 7;
+  ctx.beginPath();
+  ctx.arc(0, 0, radiusPx - 3.5, 0, Math.PI * 2);
+  ctx.stroke();
+
+  // Inner metallic rim
+  ctx.strokeStyle = "#cbd5e1";
+  ctx.lineWidth = 2.5;
+  ctx.beginPath();
+  ctx.arc(0, 0, radiusPx - 7.5, 0, Math.PI * 2);
+  ctx.stroke();
+
+  // 8 thin wire spokes
+  ctx.strokeStyle = "rgba(226, 232, 240, 0.85)";
+  ctx.lineWidth = 1.5;
+  for (let i = 0; i < 8; i++) {
+    const a = (i * Math.PI) / 4;
+    ctx.beginPath();
+    ctx.moveTo(0, 0);
+    ctx.lineTo(Math.cos(a) * (radiusPx - 8), Math.sin(a) * (radiusPx - 8));
+    ctx.stroke();
+  }
+
+  // Center hub
+  ctx.fillStyle = "#06b6d4";
+  ctx.beginPath();
+  ctx.arc(0, 0, 5, 0, Math.PI * 2);
   ctx.fill();
 
   ctx.restore();
