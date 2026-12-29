@@ -12,6 +12,10 @@ import {
 export default function PhoneApp() {
   const [roomInput, setRoomInput] = useState("");
   const [activeRoom, setActiveRoom] = useState("");
+  const [playerSlot, setPlayerSlot] = useState(() => {
+    const p = new URLSearchParams(window.location.search).get("player");
+    return Number(p) === 2 ? 2 : 1;
+  });
   const [status, setStatus] = useState("idle");
   const [errorMsg, setErrorMsg] = useState("");
   const [pingMs, setPingMs] = useState(null);
@@ -50,6 +54,7 @@ export default function PhoneApp() {
   const gasRef = useRef(false);
   const brakeRef = useRef(false);
   const activeRoomRef = useRef("");
+  const playerSlotRef = useRef(playerSlot);
   const flashTimerRef = useRef(null);
 
   useEffect(() => {
@@ -108,13 +113,14 @@ export default function PhoneApp() {
     if (activeRoomRef.current) {
       socket.emit("controls", {
         roomCode: activeRoomRef.current,
+        player: playerSlotRef.current,
         gas: false,
         brake: false,
       });
     }
   };
 
-  const joinRoom = (codeToJoin) => {
+  const joinRoom = (codeToJoin, slotOverride) => {
     const clean = String(codeToJoin || "").replace(/\s+/g, "");
     if (clean.length !== 6) {
       setErrorMsg("Please enter a 6-digit Room ID.");
@@ -122,10 +128,14 @@ export default function PhoneApp() {
       return;
     }
 
+    const slot = Number(slotOverride ?? playerSlotRef.current) === 2 ? 2 : 1;
+    playerSlotRef.current = slot;
+    setPlayerSlot(slot);
+
     setStatus("connecting");
     setErrorMsg("");
 
-    socket.emit("join-room", { roomCode: clean }, (res) => {
+    socket.emit("join-room", { roomCode: clean, player: slot }, (res) => {
       if (res.ok) {
         activeRoomRef.current = res.roomCode;
         setActiveRoom(res.roomCode);
@@ -143,23 +153,28 @@ export default function PhoneApp() {
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
     const urlRoom = params.get("room");
+    const urlPlayer = Number(params.get("player")) === 2 ? 2 : 1;
+    playerSlotRef.current = urlPlayer;
+    setPlayerSlot(urlPlayer);
     if (urlRoom) {
       setRoomInput(urlRoom);
       if (socket.connected) {
-        joinRoom(urlRoom);
+        joinRoom(urlRoom, urlPlayer);
       } else {
-        socket.once("connect", () => joinRoom(urlRoom));
+        socket.once("connect", () => joinRoom(urlRoom, urlPlayer));
       }
     }
 
     socket.on("hud-update", (data) => {
+      if (data?.player && Number(data.player) !== playerSlotRef.current) return;
       setGameHud((prev) => ({ ...prev, ...data }));
       if (data.screen !== "driving") {
         releaseAllPedals();
       }
     });
 
-    socket.on("game-event", ({ type }) => {
+    socket.on("game-event", ({ type, player }) => {
+      if (player && Number(player) !== playerSlotRef.current) return;
       if (type === "coin") {
         if (navigator.vibrate) navigator.vibrate(15);
         triggerFlash("#facc15");
@@ -231,6 +246,7 @@ export default function PhoneApp() {
 
     socket.emit("controls", {
       roomCode: activeRoom,
+      player: playerSlotRef.current,
       gas: gasRef.current,
       brake: brakeRef.current,
     });
@@ -239,7 +255,12 @@ export default function PhoneApp() {
   const sendAction = (type, payload) => {
     if (!activeRoom) return;
     if (navigator.vibrate) navigator.vibrate(22);
-    socket.emit("action", { roomCode: activeRoom, type, payload });
+    socket.emit("action", {
+      roomCode: activeRoom,
+      player: playerSlotRef.current,
+      type,
+      payload,
+    });
   };
 
   // Small button to flip between Portrait and Forced Landscape whenever desired
@@ -271,7 +292,33 @@ export default function PhoneApp() {
           style={styles.input}
         />
 
-        <button onClick={() => joinRoom(roomInput)} style={styles.joinBtn}>
+        <div style={{ display: "flex", gap: 10 }}>
+          {[1, 2].map((slot) => (
+            <button
+              key={slot}
+              type="button"
+              onClick={() => {
+                playerSlotRef.current = slot;
+                setPlayerSlot(slot);
+              }}
+              style={{
+                padding: "8px 18px",
+                borderRadius: 10,
+                border:
+                  playerSlot === slot ? "2px solid #22c55e" : "1px solid #334155",
+                background: playerSlot === slot ? "#14532d" : "#1e293b",
+                color: "#f8fafc",
+                fontWeight: 800,
+                fontSize: 14,
+                cursor: "pointer",
+              }}
+            >
+              P{slot}
+            </button>
+          ))}
+        </div>
+
+        <button onClick={() => joinRoom(roomInput, playerSlot)} style={styles.joinBtn}>
           {status === "connecting" ? "Connecting..." : "Connect"}
         </button>
 

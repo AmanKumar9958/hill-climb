@@ -27,7 +27,7 @@ const pendingPings = new Map();
 
 let activeChannel = null;
 let activeRole = null; // "laptop" | "phone" | null
-let activePhoneId = null;
+const activePhones = new Map(); // player (1 | 2) -> clientId
 let pingSeq = 0;
 let channelOpSeq = 0;
 
@@ -44,7 +44,7 @@ async function cleanupChannel() {
     const ch = activeChannel;
     activeChannel = null;
     activeRole = null;
-    activePhoneId = null;
+    activePhones.clear();
     try {
       await supabase.removeChannel(ch);
     } catch {
@@ -64,7 +64,7 @@ async function createRoom(callback) {
 
   const roomCode = generateRoomCode();
   activeRole = "laptop";
-  activePhoneId = null;
+  activePhones.clear();
 
   const channel = supabase.channel(`hill-climb-room-${roomCode}`, {
     config: {
@@ -88,24 +88,28 @@ async function createRoom(callback) {
       });
     })
     .on("broadcast", { event: "phone-connected" }, ({ payload }) => {
+      const player = Number(payload?.player) === 2 ? 2 : 1;
       const incomingPhoneId = payload?.clientId;
-      if (activePhoneId && incomingPhoneId && activePhoneId !== incomingPhoneId) {
+      const prevPhoneId = activePhones.get(player);
+      if (prevPhoneId && incomingPhoneId && prevPhoneId !== incomingPhoneId) {
         channel.send({
           type: "broadcast",
           event: "replaced-by-new-phone",
-          payload: { targetClientId: activePhoneId },
+          payload: { targetClientId: prevPhoneId },
         });
       }
-      activePhoneId = incomingPhoneId || "phone";
-      emitLocal("phone-connected");
+      activePhones.set(player, incomingPhoneId || `phone-${player}`);
+      emitLocal("phone-connected", { player });
     })
     .on("presence", { event: "leave" }, ({ leftPresences }) => {
-      const phoneLeft = leftPresences?.some(
-        (p) => p.role === "phone" && (!activePhoneId || p.clientId === activePhoneId)
-      );
-      if (phoneLeft) {
-        activePhoneId = null;
-        emitLocal("phone-disconnected");
+      for (const p of leftPresences || []) {
+        if (p.role !== "phone") continue;
+        const player = Number(p.player) === 2 ? 2 : 1;
+        const trackedId = activePhones.get(player);
+        if (!trackedId || p.clientId === trackedId) {
+          activePhones.delete(player);
+          emitLocal("phone-disconnected", { player });
+        }
       }
     });
 
@@ -130,12 +134,13 @@ async function createRoom(callback) {
   });
 }
 
-async function joinRoom({ roomCode }, callback) {
+async function joinRoom({ roomCode, player = 1 }, callback) {
   const myOp = ++channelOpSeq;
   await cleanupChannel();
   if (myOp !== channelOpSeq) return;
 
   const cleanCode = String(roomCode || "").trim();
+  const cleanPlayer = Number(player) === 2 ? 2 : 1;
   activeRole = "phone";
 
   const channel = supabase.channel(`hill-climb-room-${cleanCode}`, {
@@ -154,11 +159,11 @@ async function joinRoom({ roomCode }, callback) {
     settled = true;
     clearTimeout(lookupTimer);
 
-    await channel.track({ role: "phone", clientId });
+    await channel.track({ role: "phone", player: cleanPlayer, clientId });
     await channel.send({
       type: "broadcast",
       event: "phone-connected",
-      payload: { clientId },
+      payload: { clientId, player: cleanPlayer },
     });
 
     if (typeof callback === "function") {
@@ -283,28 +288,40 @@ export const socket = {
       activeChannel.send({
         type: "broadcast",
         event: "controls",
-        payload: { gas: Boolean(payload.gas), brake: Boolean(payload.brake) },
+        payload: {
+          player: Number(payload.player) === 2 ? 2 : 1,
+          gas: Boolean(payload.gas),
+          brake: Boolean(payload.brake),
+        },
       });
     } else if (event === "action") {
       const payload = args[0] || {};
       activeChannel.send({
         type: "broadcast",
         event: "action",
-        payload: { type: payload.type, payload: payload.payload },
+        payload: {
+          player: Number(payload.player) === 2 ? 2 : 1,
+          type: payload.type,
+          payload: payload.payload,
+        },
       });
     } else if (event === "hud-update") {
       const payload = args[0] || {};
       activeChannel.send({
         type: "broadcast",
         event: "hud-update",
-        payload: payload.data,
+        payload: payload.player
+          ? { ...payload.data, player: payload.player }
+          : payload.data,
       });
     } else if (event === "game-event") {
       const payload = args[0] || {};
       activeChannel.send({
         type: "broadcast",
         event: "game-event",
-        payload: { type: payload.type },
+        payload: payload.player
+          ? { type: payload.type, player: payload.player }
+          : { type: payload.type },
       });
     } else if (event === "ping-check" && activeRole === "phone") {
       const timestamp = args[0];
