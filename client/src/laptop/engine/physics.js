@@ -1,17 +1,16 @@
 import * as planck from "planck";
 import { TerrainManager, getTerrainHeight } from "./terrain";
-import { MAPS } from "./config";
+import { MAPS, VEHICLES } from "./config";
 
 const FIXED_DT = 1 / 60;
-const WHEEL_RADIUS = 0.58;
-const WHEEL_OFFSET_X = 1.32;
-const WHEEL_OFFSET_Y = -1.05;
 const CHECKPOINT_STEP = 200;
 const FUEL_CAN_STEP = 130;
 
 export function createGameEngine(initialSettings, onCoinsEarned) {
   let settings = {
     mapId: initialSettings?.mapId || "countryside",
+    vehicleId: initialSettings?.vehicleId || "jeep",
+    characterId: initialSettings?.characterId || "racer",
     upgrades: {
       engine: initialSettings?.upgrades?.engine || 1,
       suspension: initialSettings?.upgrades?.suspension || 1,
@@ -55,7 +54,8 @@ export function createGameEngine(initialSettings, onCoinsEarned) {
   let popups = [];
   let pendingEvents = [];
 
-  // Computed upgrade stats (recalculated every run)
+  // Active vehicle tuning values
+  let activeVehicle = VEHICLES.jeep;
   let topWheelSpeed = 26;
   let fuelBurnGas = 4.0;
   let fuelBurnIdle = 2.0;
@@ -128,81 +128,107 @@ export function createGameEngine(initialSettings, onCoinsEarned) {
     if (nextSettings) {
       settings = {
         mapId: nextSettings.mapId || settings.mapId,
+        vehicleId: nextSettings.vehicleId || settings.vehicleId,
+        characterId: nextSettings.characterId || settings.characterId,
         upgrades: { ...settings.upgrades, ...(nextSettings.upgrades || {}) },
       };
     }
 
     const map = MAPS[settings.mapId] || MAPS.countryside;
+    const v = VEHICLES[settings.vehicleId] || VEHICLES.jeep;
     const u = settings.upgrades;
+    activeVehicle = v;
 
-    // Upgrade formulas (Level 1 = your exact Step 4 feel, Level 5 = maxed beast)
-    topWheelSpeed = 26 + (u.engine - 1) * 3.0;         // 26 -> 38
-    const rearTorque = 52 + (u.engine - 1) * 6.5;      // 52 -> 78
-    const frontTorque = 36 + (u.engine - 1) * 4.5;     // 36 -> 54
-    const springFreq = 2.1 + (u.suspension - 1) * 0.12; // 2.1 -> 2.58 (still tall & bouncy)
-    const springDamp = 0.34 + (u.suspension - 1) * 0.05; // 0.34 -> 0.54 (smoother landings)
-    const wheelFriction = 1.45 + (u.tires - 1) * 0.22; // 1.45 -> 2.33
-    fuelBurnGas = 4.0 - (u.fuel - 1) * 0.45;           // 4.0 -> 2.2
-    fuelBurnIdle = 2.0 - (u.fuel - 1) * 0.22;          // 2.0 -> 1.12
+    // Apply upgrades on top of the chosen vehicle's base stats
+    topWheelSpeed = v.baseSpeed + (u.engine - 1) * v.speedPerLvl;
+    const rearTorque = v.rearTorqueBase + (u.engine - 1) * v.rearTorquePerLvl;
+    const frontTorque = v.frontTorqueBase + (u.engine - 1) * v.frontTorquePerLvl;
+    const springFreq = v.springFreqBase + (u.suspension - 1) * v.springFreqPerLvl;
+    const springDamp = v.springDampBase + (u.suspension - 1) * v.springDampPerLvl;
+    const wheelFriction = 1.45 + (u.tires - 1) * 0.22;
+
+    fuelBurnGas = (4.0 - (u.fuel - 1) * 0.45) * v.fuelBurnMult;
+    fuelBurnIdle = (2.0 - (u.fuel - 1) * 0.22) * v.fuelBurnMult;
 
     world = new planck.World({ gravity: new planck.Vec2(0, map.gravity) });
     terrain = new TerrainManager(world, map.id);
     terrain.update(0);
 
     const startX = 0;
-    const startY = 2.3;
+    const startY = v.startY;
 
     chassis = world.createDynamicBody({
       position: new planck.Vec2(startX, startY),
-      angularDamping: 0.5 + (u.suspension - 1) * 0.05,
+      angularDamping: v.angularDamping + (u.suspension - 1) * 0.05,
     });
 
-    const lowerBody = chassis.createFixture(new planck.Box(1.85, 0.42), {
-      density: 1.4,
-      friction: 0.4,
-      restitution: 0.1,
-      filterGroupIndex: -1,
-    });
-    lowerBody.setUserData("chassis");
-
-    const cabin = chassis.createFixture(
-      new planck.Box(0.8, 0.35, new planck.Vec2(-0.2, 0.55)),
+    const lowerBody = chassis.createFixture(
+      new planck.Box(v.bodyHalfW, v.bodyHalfH),
       {
-        density: 0.25,
-        friction: 0.3,
+        density: v.bodyDensity,
+        friction: 0.4,
         restitution: 0.1,
         filterGroupIndex: -1,
       }
     );
-    cabin.setUserData("chassis");
+    lowerBody.setUserData("chassis");
 
+    if (v.id === "jeep") {
+      const cabin = chassis.createFixture(
+        new planck.Box(0.8, 0.35, new planck.Vec2(-0.2, 0.55)),
+        {
+          density: 0.25,
+          friction: 0.3,
+          restitution: 0.1,
+          filterGroupIndex: -1,
+        }
+      );
+      cabin.setUserData("chassis");
+    } else {
+      // Lightweight upright rider body mass for natural bicycle balance
+      const riderBox = chassis.createFixture(
+        new planck.Box(0.28, 0.36, new planck.Vec2(-0.12, 0.65)),
+        {
+          density: 0.32,
+          friction: 0.3,
+          restitution: 0.1,
+          filterGroupIndex: -1,
+        }
+      );
+      riderBox.setUserData("chassis");
+    }
+
+    // Driver Head Sensor (exact match with renderer.js)
     const headSensor = chassis.createFixture(
-      new planck.Circle(new planck.Vec2(-0.3, 1.18), 0.34),
+      new planck.Circle(
+        new planck.Vec2(v.headOffset.x, v.headOffset.y),
+        v.headRadius
+      ),
       { isSensor: true, filterGroupIndex: -1 }
     );
     headSensor.setUserData("driver-head");
 
     const wheelFixtureDef = {
-      density: 1.15,
+      density: v.wheelDensity,
       friction: wheelFriction,
       restitution: 0.15,
       filterGroupIndex: -1,
     };
 
     rearWheel = world.createDynamicBody(
-      new planck.Vec2(startX - WHEEL_OFFSET_X, startY + WHEEL_OFFSET_Y)
+      new planck.Vec2(startX - v.wheelOffsetX, startY + v.wheelOffsetY)
     );
     const rearFix = rearWheel.createFixture(
-      new planck.Circle(WHEEL_RADIUS),
+      new planck.Circle(v.wheelRadius),
       wheelFixtureDef
     );
     rearFix.setUserData("rear-wheel");
 
     frontWheel = world.createDynamicBody(
-      new planck.Vec2(startX + WHEEL_OFFSET_X, startY + WHEEL_OFFSET_Y)
+      new planck.Vec2(startX + v.wheelOffsetX, startY + v.wheelOffsetY)
     );
     const frontFix = frontWheel.createFixture(
-      new planck.Circle(WHEEL_RADIUS),
+      new planck.Circle(v.wheelRadius),
       wheelFixtureDef
     );
     frontFix.setUserData("front-wheel");
@@ -312,19 +338,20 @@ export function createGameEngine(initialSettings, onCoinsEarned) {
 
     const { gas, brake } = controls;
     const angularVel = chassis.getAngularVelocity();
+    const airT = activeVehicle.airTorque;
 
     if (gas && !brake) {
       rearJoint.enableMotor(true);
       frontJoint.enableMotor(true);
       rearJoint.setMotorSpeed(-topWheelSpeed);
       frontJoint.setMotorSpeed(-topWheelSpeed);
-      if (angularVel < 4.5) chassis.applyTorque(20, true);
+      if (angularVel < 4.5) chassis.applyTorque(airT, true);
     } else if (brake && !gas) {
       rearJoint.enableMotor(true);
       frontJoint.enableMotor(true);
       rearJoint.setMotorSpeed(15);
       frontJoint.setMotorSpeed(15);
-      if (angularVel > -4.5) chassis.applyTorque(-22, true);
+      if (angularVel > -4.5) chassis.applyTorque(-airT * 1.1, true);
     } else {
       rearJoint.enableMotor(false);
       frontJoint.enableMotor(false);
@@ -350,7 +377,7 @@ export function createGameEngine(initialSettings, onCoinsEarned) {
       emptyFuelTimer += FIXED_DT;
       const speed = Math.hypot(vel.x, vel.y);
       if (emptyFuelTimer >= 3.0 || (emptyFuelTimer >= 1.2 && speed < 0.8)) {
-        triggerOut("OUT OF FUEL", "You ran out of gas!");
+        triggerOut("OUT OF FUEL", "You ran out of energy!");
         return;
       }
     } else {
@@ -454,31 +481,40 @@ export function createGameEngine(initialSettings, onCoinsEarned) {
     const vel = chassis.getLinearVelocity();
     const speedMs = Math.hypot(vel.x, vel.y);
 
-    const rearMount = chassis.getWorldPoint(new planck.Vec2(-WHEEL_OFFSET_X, -0.25));
-    const frontMount = chassis.getWorldPoint(new planck.Vec2(WHEEL_OFFSET_X, -0.25));
-    const exhaustPos = chassis.getWorldPoint(new planck.Vec2(-1.95, -0.2));
+    const rearMount = chassis.getWorldPoint(
+      new planck.Vec2(-activeVehicle.wheelOffsetX, -0.25)
+    );
+    const frontMount = chassis.getWorldPoint(
+      new planck.Vec2(activeVehicle.wheelOffsetX, -0.25)
+    );
+    const exhaustPos =
+      activeVehicle.id === "jeep"
+        ? chassis.getWorldPoint(new planck.Vec2(-1.95, -0.2))
+        : null;
 
     const upcomingFuel = fuelCans.find((f) => !f.collected && f.x >= pos.x - 1);
     const nextFuelDist = upcomingFuel ? Math.max(0, Math.round(upcomingFuel.x - pos.x)) : 0;
 
     return {
       mapId: settings.mapId,
+      vehicleId: settings.vehicleId,
+      characterId: settings.characterId,
       chassis: { x: pos.x, y: pos.y, angle: chassis.getAngle() },
       rearMount: { x: rearMount.x, y: rearMount.y },
       frontMount: { x: frontMount.x, y: frontMount.y },
-      exhaustPos: { x: exhaustPos.x, y: exhaustPos.y },
+      exhaustPos: exhaustPos ? { x: exhaustPos.x, y: exhaustPos.y } : null,
       rearWheel: {
         x: rearWheel.getPosition().x,
         y: rearWheel.getPosition().y,
         angle: rearWheel.getAngle(),
-        radius: WHEEL_RADIUS,
+        radius: activeVehicle.wheelRadius,
         grounded: rearWheelContacts > 0,
       },
       frontWheel: {
         x: frontWheel.getPosition().x,
         y: frontWheel.getPosition().y,
         angle: frontWheel.getAngle(),
-        radius: WHEEL_RADIUS,
+        radius: activeVehicle.wheelRadius,
         grounded: frontWheelContacts > 0,
       },
       chunks: terrain.getChunks(),
